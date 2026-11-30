@@ -1,0 +1,23 @@
+# Rust / Tauri
+target/
+Cargo.lock
+src-tauri/gen/
+src-tauri/binaries/
+dist-installer/
+
+# Node / Frontend
+node_modules/
+dist/
+dist-ssr/
+*.local
+
+# IDE & OS
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Runtime data & test artifacts (never commit user vault or DB)
+*.db
+*.sqlite
+*.quarantine
+.qa/
