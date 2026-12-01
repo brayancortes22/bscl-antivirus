@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ProcessGuardView } from "./components/ProcessGuardView";
 import { QuarantineVault } from "./components/QuarantineVault";
+import { ScannerView } from "./components/ScannerView";
 import { SettingsView } from "./components/SettingsView";
 import { ShieldOverview } from "./components/ShieldOverview";
 import { Sidebar } from "./components/Sidebar";
@@ -11,11 +12,21 @@ import { useScanner } from "./hooks/useScanner";
 import { isTauriRuntime } from "./services/tauriBridge";
 import type { NavSection } from "./types/antivirus";
 
-export function App() {
+export default function App() {
   const [section, setSection] = useState<NavSection>("shield");
   const quarantine = useQuarantine();
   const scanner = useScanner(quarantine.refresh);
   const guard = useProcessGuard();
+
+  const quickToggle = (key: "watcher_enabled" | "process_guard_enabled" | "hash_intel_enabled") => {
+    const labels: Record<typeof key, string> = {
+      watcher_enabled: "Vigilante de Descargas",
+      process_guard_enabled: "Escudo de Procesos",
+      hash_intel_enabled: "Huella SHA-256",
+    };
+    const nextVal = !guard.settings[key];
+    void guard.saveSettings({ ...guard.settings, [key]: nextVal }, `${labels[key]}: ${nextVal ? "activado" : "pausado"}.`);
+  };
 
   return (
     <div className="app-shell">
@@ -29,19 +40,28 @@ export function App() {
       <main className="main-canvas">
         {!isTauriRuntime() && (
           <div className="panel" style={{ padding: "12px 16px", fontSize: "13px", color: "var(--text-secondary)" }}>
-            Vista previa web de interfaz · Ejecuta <span className="mono">npm run tauri dev</span> en Windows para activar el motor Rust, el vigilante y la cuarentena AES-256.
+            Vista previa web · En la app de escritorio instalada el motor Rust y el vigilante operan en tiempo real.
           </div>
         )}
 
-        {scanner.error && (
-          <div className="panel" style={{ borderColor: "var(--signal-danger)", color: "var(--signal-danger)" }}>
-            {scanner.error}
+        {(scanner.error || scanner.statusMessage) && (
+          <div
+            className="panel panel-header"
+            style={{
+              borderColor: scanner.error ? "var(--signal-danger)" : "var(--signal-safe)",
+              color: scanner.error ? "var(--signal-danger)" : "var(--signal-safe)",
+              padding: "12px 18px",
+            }}
+          >
+            <span style={{ fontSize: "13.5px" }}>{scanner.error ?? scanner.statusMessage}</span>
+            <button type="button" className="btn" onClick={scanner.clearMessages}>Ocultar</button>
           </div>
         )}
 
         {scanner.activeOutcome && (
           <ThreatDecisionCard
             outcome={scanner.activeOutcome}
+            remainingCount={scanner.pendingCount}
             onQuarantine={() => void scanner.sendActiveToQuarantine()}
             onAllowOnce={scanner.dismissOutcome}
             onExclude={() => void scanner.excludeActiveFile()}
@@ -51,20 +71,29 @@ export function App() {
         {scanner.quickSummary && (
           <div className="panel panel-header" style={{ borderColor: scanner.quickSummary.suspicious_reports.length > 0 ? "var(--signal-warn)" : "var(--signal-safe)" }}>
             <div style={{ fontSize: "14px" }}>
-              <strong>Escaneo rápido completado:</strong> {scanner.quickSummary.scanned_files} archivos analizados · {scanner.quickSummary.clean_count} limpios · {scanner.quickSummary.quarantined_count} aislados en cuarentena ({scanner.quickSummary.duration_ms} ms)
+              <strong>Análisis rápido completado:</strong> {scanner.quickSummary.scanned_files} archivos revisados · {scanner.quickSummary.clean_count} seguros · {scanner.quickSummary.quarantined_count} aislados · {scanner.quickSummary.suspicious_reports.length} para revisar ({scanner.quickSummary.duration_ms} ms)
             </div>
-            <button type="button" className="btn" onClick={scanner.dismissQuickSummary}>
-              Cerrar
-            </button>
+            <button type="button" className="btn" onClick={scanner.dismissQuickSummary}>Cerrar</button>
           </div>
         )}
 
-        {(section === "shield" || section === "scanner") && (
+        {section === "shield" && (
           <ShieldOverview
             settings={guard.settings}
             scanning={scanner.scanning}
-            onBrowseAndScan={() => void scanner.browseAndScan()}
+            pendingCount={scanner.pendingCount}
             onQuickScan={() => void scanner.runQuickScan()}
+            onOpenScanner={() => setSection("scanner")}
+            onToggleSetting={quickToggle}
+            onInspectPath={(p) => void scanner.runScan(p)}
+            history={scanner.history}
+          />
+        )}
+
+        {section === "scanner" && (
+          <ScannerView
+            scanning={scanner.scanning}
+            onBrowseAndScan={() => void scanner.browseAndScan()}
             onManualPathScan={(p) => void scanner.runScan(p)}
             history={scanner.history}
           />
@@ -74,6 +103,9 @@ export function App() {
           <ProcessGuardView
             alerts={guard.alerts}
             enabled={guard.settings.process_guard_enabled}
+            message={guard.guardMessage}
+            isError={guard.guardIsError}
+            onDismissMessage={guard.clearGuardMessage}
             onStopProcess={(pid) => void guard.terminateAlertProcess(pid)}
             onTrustProcess={(alert) => void guard.trustAlertProcess(alert)}
             onDismiss={guard.dismissProcessAlert}
@@ -85,6 +117,7 @@ export function App() {
             items={quarantine.items}
             busyId={quarantine.busyId}
             message={quarantine.message}
+            isError={quarantine.isError}
             onRestore={(id, ex) => void quarantine.restore(id, ex)}
             onPurge={(id) => void quarantine.purge(id)}
             onDismissMessage={quarantine.clearMessage}
@@ -92,11 +125,15 @@ export function App() {
         )}
 
         {section === "settings" && (
-          <SettingsView settings={guard.settings} onSave={(next) => void guard.saveSettings(next)} />
+          <SettingsView
+            settings={guard.settings}
+            message={guard.guardMessage}
+            isError={guard.guardIsError}
+            onDismissMessage={guard.clearGuardMessage}
+            onSave={(next, feedback) => guard.saveSettings(next, feedback)}
+          />
         )}
       </main>
     </div>
   );
 }
-
-export default App;

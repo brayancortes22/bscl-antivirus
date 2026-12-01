@@ -4,6 +4,9 @@ import type { ProcessAlert } from "../types/antivirus";
 interface ProcessGuardViewProps {
   alerts: ProcessAlert[];
   enabled: boolean;
+  message: string | null;
+  isError: boolean;
+  onDismissMessage: () => void;
   onStopProcess: (pid: number) => void;
   onTrustProcess: (alert: ProcessAlert) => void;
   onDismiss: (pid: number) => void;
@@ -12,6 +15,9 @@ interface ProcessGuardViewProps {
 export function ProcessGuardView({
   alerts,
   enabled,
+  message,
+  isError,
+  onDismissMessage,
   onStopProcess,
   onTrustProcess,
   onDismiss,
@@ -22,7 +28,7 @@ export function ProcessGuardView({
         <div>
           <h2 style={{ margin: 0, fontSize: "18px" }}>Monitor de Procesos y Scripts Ocultos</h2>
           <p style={{ margin: "4px 0 0", fontSize: "13.5px", color: "var(--text-secondary)" }}>
-            Detecta si un programa aparentemente normal lanza PowerShell, CMD o scripts ocultos para robar credenciales.
+            Avisa si algún programa intenta abrir PowerShell, CMD o scripts ocultos para robar credenciales, antes de dañarte.
           </p>
         </div>
         <span className={`pill ${enabled ? "pill-safe" : "pill-warn"}`}>
@@ -30,20 +36,27 @@ export function ProcessGuardView({
         </span>
       </div>
 
+      {message && (
+        <div className="divider-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+          <span style={{ color: isError ? "var(--signal-danger)" : "var(--signal-safe)", fontSize: "13.5px" }}>{message}</span>
+          <button type="button" className="btn" onClick={onDismissMessage}>Ocultar</button>
+        </div>
+      )}
+
       {alerts.length === 0 ? (
         <div className="divider-row" style={{ display: "flex", alignItems: "center", gap: "10px", color: "var(--text-secondary)" }}>
           <Activity size={18} color="var(--signal-safe)" aria-hidden="true" />
-          <span>Sin procesos lanzando scripts ocultos o comandos sospechosos en este momento.</span>
+          <span>Todo tranquilo: ningún programa está lanzando scripts ocultos o sospechosos en este momento.</span>
         </div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
           {alerts.map((alert) => (
             <div key={`${alert.pid}-${alert.detected_at}`} className="divider-row">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "12px", flexWrap: "wrap" }}>
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
                     <span style={{ fontWeight: 600 }}>
-                      {alert.parent_name} → {alert.process_name} (PID {alert.pid})
+                      {alert.parent_name} → {alert.process_name}
                     </span>
                     <span className={`pill ${alert.auto_stopped ? "pill-danger" : "pill-warn"}`}>
                       {alert.auto_stopped ? "Detenido automáticamente" : "Esperando tu decisión"}
@@ -57,18 +70,17 @@ export function ProcessGuardView({
                       {alert.pre_action_detail}
                     </div>
                   )}
-                  <div className="mono" style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px", wordBreak: "break-all" }}>
-                    {alert.command_line}
-                  </div>
+                  <details style={{ marginTop: "6px" }}>
+                    <summary className="disclosure-summary">Ver comando técnico (PID {alert.pid})</summary>
+                    <div className="mono" style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px", wordBreak: "break-all" }}>
+                      {alert.command_line}
+                    </div>
+                  </details>
                 </div>
 
                 <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                   {!alert.auto_stopped && (
-                    <button
-                      type="button"
-                      className="btn btn-danger"
-                      onClick={() => onStopProcess(alert.pid)}
-                    >
+                    <button type="button" className="btn btn-danger" onClick={() => onStopProcess(alert.pid)}>
                       <OctagonX size={15} aria-hidden="true" />
                       <span>Detener proceso</span>
                     </button>

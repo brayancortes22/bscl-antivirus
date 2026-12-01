@@ -16,8 +16,9 @@ use quarantine::QuarantineVault;
 use std::path::PathBuf;
 use std::sync::Arc;
 use storage::Storage;
-use tauri::tray::TrayIconBuilder;
-use tauri::{Manager, WindowEvent};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -63,15 +64,38 @@ pub fn run() {
                 active_rules_dir.clone(),
             );
 
-            let _tray = TrayIconBuilder::new()
+            let show_item = MenuItem::with_id(app, "tray_show", "Abrir BSCL Antivirus", true, None::<&str>)?;
+            let quick_item = MenuItem::with_id(app, "tray_quick_scan", "Escaneo rápido", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "tray_quit", "Salir completamente", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&show_item, &quick_item, &quit_item])?;
+
+            let mut tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
                 .tooltip("BSCL Antivirus — Protección Automática Activa")
-                .on_tray_icon_event(|tray, _| {
-                    if let Some(win) = tray.app_handle().get_webview_window("main") {
-                        let _ = win.show();
-                        let _ = win.set_focus();
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "tray_show" => show_main_window(app),
+                    "tray_quick_scan" => {
+                        show_main_window(app);
+                        let _ = app.emit("bscl://tray-quick-scan", ());
                     }
+                    "tray_quit" => app.exit(0),
+                    _ => {}
                 })
-                .build(app)?;
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        show_main_window(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray_builder = tray_builder.icon(icon.clone());
+            }
+            let _tray = tray_builder.build(app)?;
 
             Ok(())
         })
@@ -112,4 +136,12 @@ fn resolve_bundled_rules_dir(app: &tauri::App) -> PathBuf {
         }
     }
     PathBuf::from("rules")
+}
+
+fn show_main_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
 }

@@ -10,6 +10,8 @@ import type { AppSettings, ProcessAlert } from "../types/antivirus";
 
 export function useProcessGuard() {
   const [alerts, setAlerts] = useState<ProcessAlert[]>([]);
+  const [guardMessage, setGuardMessage] = useState<string | null>(null);
+  const [guardIsError, setGuardIsError] = useState(false);
   const [settings, setSettings] = useState<AppSettings>({
     watcher_enabled: true,
     process_guard_enabled: true,
@@ -20,7 +22,13 @@ export function useProcessGuard() {
   });
 
   useEffect(() => {
-    void getSettings().then(setSettings);
+    void getSettings()
+      .then(setSettings)
+      .catch((err) => {
+        setGuardIsError(true);
+        setGuardMessage(err instanceof Error ? err.message : String(err));
+      });
+
     let unlisten: (() => void) | undefined;
     void subscribeProcessAlerts((alert) => {
       setAlerts((prev) => [alert, ...prev.slice(0, 29)]);
@@ -30,14 +38,30 @@ export function useProcessGuard() {
     return () => unlisten?.();
   }, []);
 
-  const saveSettings = useCallback(async (next: AppSettings) => {
+  const saveSettings = useCallback(async (next: AppSettings, feedback = "Configuración guardada.") => {
+    const previous = settings;
     setSettings(next);
-    await updateSettings(next);
-  }, []);
+    setGuardIsError(false);
+    try {
+      await updateSettings(next);
+      setGuardMessage(feedback);
+    } catch (err) {
+      setSettings(previous);
+      setGuardIsError(true);
+      setGuardMessage(err instanceof Error ? err.message : String(err));
+    }
+  }, [settings]);
 
   const terminateAlertProcess = useCallback(async (pid: number) => {
-    await stopSuspiciousProcess(pid);
-    setAlerts((prev) => prev.filter((item) => item.pid !== pid));
+    setGuardIsError(false);
+    try {
+      await stopSuspiciousProcess(pid);
+      setAlerts((prev) => prev.filter((item) => item.pid !== pid));
+      setGuardMessage(`Proceso PID ${pid} detenido correctamente.`);
+    } catch (err) {
+      setGuardIsError(true);
+      setGuardMessage(err instanceof Error ? err.message : String(err));
+    }
   }, []);
 
   const dismissProcessAlert = useCallback((pid: number) => {
@@ -45,15 +69,28 @@ export function useProcessGuard() {
   }, []);
 
   const trustAlertProcess = useCallback(async (alert: ProcessAlert) => {
-    if (alert.sha256) {
-      await excludeSha256(alert.sha256, `Proceso confiable: ${alert.process_name}`);
+    setGuardIsError(false);
+    try {
+      if (alert.sha256) {
+        await excludeSha256(alert.sha256, `Proceso confiable: ${alert.process_name}`);
+      }
+      setAlerts((prev) => prev.filter((item) => item.pid !== alert.pid));
+      setGuardMessage(`'${alert.process_name}' agregado a programas de confianza.`);
+    } catch (err) {
+      setGuardIsError(true);
+      setGuardMessage(err instanceof Error ? err.message : String(err));
     }
-    setAlerts((prev) => prev.filter((item) => item.pid !== alert.pid));
   }, []);
 
   return {
     alerts,
     settings,
+    guardMessage,
+    guardIsError,
+    clearGuardMessage: () => {
+      setGuardMessage(null);
+      setGuardIsError(false);
+    },
     saveSettings,
     terminateAlertProcess,
     dismissProcessAlert,

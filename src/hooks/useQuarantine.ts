@@ -6,12 +6,14 @@ export function useQuarantine() {
   const [items, setItems] = useState<QuarantineRecord[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [isError, setIsError] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
       setItems(await getQuarantineList());
-    } catch {
-      /* Ignore offline stub failures */
+    } catch (err) {
+      setIsError(true);
+      setMessage(err instanceof Error ? err.message : String(err));
     }
   }, []);
 
@@ -22,11 +24,13 @@ export function useQuarantine() {
   const restore = useCallback(
     async (id: string, excludeHash: boolean) => {
       setBusyId(id);
+      setIsError(false);
       try {
         const restoredPath = await restoreQuarantine(id, excludeHash);
-        setMessage(`Archivo restaurado de forma segura en: ${restoredPath}`);
+        setMessage(`Archivo restaurado y marcado como confiable en: ${restoredPath}`);
         await refresh();
       } catch (err) {
+        setIsError(true);
         setMessage(err instanceof Error ? err.message : String(err));
       } finally {
         setBusyId(null);
@@ -38,10 +42,14 @@ export function useQuarantine() {
   const purge = useCallback(
     async (id: string) => {
       setBusyId(id);
+      setIsError(false);
       try {
         await purgeQuarantine(id);
         setMessage("Archivo eliminado permanentemente de la bóveda.");
         await refresh();
+      } catch (err) {
+        setIsError(true);
+        setMessage(err instanceof Error ? err.message : String(err));
       } finally {
         setBusyId(null);
       }
@@ -49,5 +57,17 @@ export function useQuarantine() {
     [refresh],
   );
 
-  return { items, busyId, message, refresh, restore, purge, clearMessage: () => setMessage(null) };
+  return {
+    items,
+    busyId,
+    message,
+    isError,
+    refresh,
+    restore,
+    purge,
+    clearMessage: () => {
+      setMessage(null);
+      setIsError(false);
+    },
+  };
 }

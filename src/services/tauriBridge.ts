@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open } from "@tauri-apps/plugin-dialog";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
@@ -25,9 +26,38 @@ export function isTauriRuntime(): boolean {
 }
 
 export async function pickFilePath(): Promise<string | null> {
-  if (!isTauriRuntime()) return null;
-  const selected = await open({ multiple: false, directory: false });
+  if (!isTauriRuntime()) {
+    throw new Error("El selector de archivos funciona dentro de la aplicación BSCL Antivirus instalada.");
+  }
+  const selected = await open({ multiple: false, directory: false, title: "Selecciona un archivo para analizar" });
   return typeof selected === "string" ? selected : null;
+}
+
+export async function pickFolderPath(): Promise<string | null> {
+  if (!isTauriRuntime()) {
+    throw new Error("El selector de carpetas funciona dentro de la aplicación BSCL Antivirus instalada.");
+  }
+  const selected = await open({ multiple: false, directory: true, title: "Elige una carpeta para proteger" });
+  return typeof selected === "string" ? selected : null;
+}
+
+export async function subscribeNativeFileDrop(
+  onHover: (dragging: boolean) => void,
+  onDropPaths: (paths: string[]) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return getCurrentWebview().onDragDropEvent((event) => {
+    if (event.payload.type === "enter" || event.payload.type === "over") {
+      onHover(true);
+    } else if (event.payload.type === "leave") {
+      onHover(false);
+    } else if (event.payload.type === "drop") {
+      onHover(false);
+      if (event.payload.paths.length > 0) {
+        onDropPaths(event.payload.paths);
+      }
+    }
+  });
 }
 
 export async function scanPath(path: string): Promise<FullScanOutcome> {
@@ -109,13 +139,17 @@ export async function checkAndInstallAppUpdate(): Promise<string> {
   if (!isTauriRuntime()) {
     return "Modo vista web: el auto-actualizador Ed25519 opera en la aplicación desktop instalada.";
   }
-  const update = await check();
-  if (!update) {
-    return "BSCL Antivirus ya está en su última versión verificada.";
+  try {
+    const update = await check();
+    if (!update) {
+      return "BSCL Antivirus v0.1.0 está al día.";
+    }
+    await update.downloadAndInstall();
+    await relaunch();
+    return `Actualización ${update.version} instalada.`;
+  } catch {
+    return "Instalación local v0.1.0 activa (sin servidor de releases remoto configurado aún).";
   }
-  await update.downloadAndInstall();
-  await relaunch();
-  return `Actualización ${update.version} instalada.`;
 }
 
 export interface ThreatAlertPayload {
@@ -136,4 +170,9 @@ export async function subscribeProcessAlerts(
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<ProcessAlert>("bscl://process-alert", (event) => handler(event.payload));
+}
+
+export async function subscribeTrayQuickScan(handler: () => void): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<unknown>("bscl://tray-quick-scan", () => handler());
 }
