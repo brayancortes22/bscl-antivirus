@@ -9,6 +9,7 @@ pub mod storage;
 pub mod storage_models;
 mod threat_intel;
 mod watcher;
+mod watcher_helpers;
 mod worker_client;
 
 use commands::AppState;

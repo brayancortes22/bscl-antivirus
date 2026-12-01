@@ -56,7 +56,7 @@ pub fn scan_file(
         .to_string();
 
     let mut findings: Vec<ThreatFinding> = inspect_filename_deception(path, detected_kind);
-    let (yara_matches, yara_findings) = yara.scan_bytes(&bytes);
+    let (mut yara_matches, yara_findings) = yara.scan_bytes(&bytes);
     findings.extend(yara_findings);
 
     let mut scanned_inner_items = 0usize;
@@ -65,6 +65,10 @@ pub fn scan_file(
         FileKind::Pdf => findings.extend(pdf::analyze_pdf(&bytes)),
         FileKind::PeExecutable => {
             is_signed_trusted = authenticode::has_valid_windows_signature(path);
+            if is_signed_trusted {
+                yara_matches.retain(|m| m != "BSCL_Suspicious_Defense_Tampering" && m != "BSCL_Obfuscated_Powershell_Dropper");
+                findings.retain(|f| f.id != "yara.BSCL_Suspicious_Defense_Tampering" && f.id != "yara.BSCL_Obfuscated_Powershell_Dropper");
+            }
             findings.extend(pe::analyze_pe(&bytes, config, is_signed_trusted));
             if let Some((asar_findings, inner)) = scan_sibling_electron_asar(path, config) {
                 scanned_inner_items += inner;
@@ -76,7 +80,17 @@ pub fn scan_file(
             findings.extend(script::analyze_script_text(&text, &file_name));
         }
         FileKind::ZipArchive => {
-            let (zip_findings, inner) = archive::analyze_zip_bytes(&bytes, config, 0);
+            let (zip_findings, inner) = if is_packaged_zip_container(path) {
+                archive::analyze_zip_bytes_with_limits(
+                    &bytes,
+                    config,
+                    0,
+                    config.max_archive_entries.max(4096),
+                    config.max_archive_uncompressed_bytes.max(256 * 1024 * 1024),
+                )
+            } else {
+                archive::analyze_zip_bytes(&bytes, config, 0)
+            };
             scanned_inner_items = inner;
             findings.extend(zip_findings);
         }
@@ -132,6 +146,11 @@ fn scan_sibling_electron_asar(
         }
     }
     None
+}
+
+fn is_packaged_zip_container(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_lowercase();
+    matches!(ext.as_str(), "apk" | "aab" | "jar" | "docx" | "xlsx" | "pptx" | "odt" | "epub")
 }
 
 fn build_oversized_electron_report(

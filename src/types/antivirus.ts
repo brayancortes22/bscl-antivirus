@@ -110,4 +110,12 @@ export interface AppSettings {
   watched_folders: string[];
 }
 
+export interface WatcherActivityEvent {
+  status: "scanning" | "clean" | "suspicious" | "critical";
+  file_name: string;
+  target_path: string;
+  risk_score: number | null;
+  summary_human: string;
+}
+
 export type NavSection = "shield" | "scanner" | "processes" | "quarantine" | "settings";
