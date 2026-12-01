@@ -1,12 +1,12 @@
 use crate::process_helpers::{
-    check_and_record_cooldown, is_cached_or_excluded, is_self_child, notify_process_alert,
-    parent_proc_name, should_auto_stop_shell, should_skip_executable, ExeCacheEntry,
+    check_and_record_cooldown, is_browser_child_worker, is_cached_or_excluded, is_self_child,
+    notify_process_alert, parent_proc_name, should_auto_stop_shell, should_skip_executable, ExeCacheEntry,
 };
 pub use crate::process_helpers::kill_process_by_pid;
 use crate::quarantine::QuarantineVault;
 use crate::storage::Storage;
 use crate::worker_client::scan_isolated;
-use bscl_core::analyzers::script::analyze_script_text;
+use bscl_core::analyzers::cmdline::analyze_process_cmdline;
 use bscl_core::types::Verdict;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -45,7 +45,11 @@ pub fn start_process_monitor(app: AppHandle, storage: Arc<Storage>, vault: Arc<Q
                 }
 
                 if let Some(exe_path) = proc_info.exe() {
-                    if should_skip_executable(exe_path, &name_lower, self_dir.as_deref()) { continue; }
+                    if should_skip_executable(exe_path, &name_lower, self_dir.as_deref())
+                        || is_browser_child_worker(&sys, proc_info, exe_path)
+                    {
+                        continue;
+                    }
                     inspect_new_process_binary(&app, &storage, &vault, &rules_dir, &sys, &mut exe_cache, &mut alert_cooldowns, pid_u32, proc_info, exe_path);
                 }
             }
@@ -74,7 +78,8 @@ fn inspect_shell_cmdline(
         return;
     }
 
-    let findings = analyze_script_text(&cmd_joined, name);
+    let parent_name = parent_proc_name(sys, proc_info);
+    let findings = analyze_process_cmdline(&cmd_joined, name, &parent_name);
     let score: u32 = findings.iter().map(|f| f.severity_points).sum();
     if score < 30 {
         return;
@@ -85,7 +90,6 @@ fn inspect_shell_cmdline(
         return;
     }
 
-    let parent_name = parent_proc_name(sys, proc_info);
     let auto_stopped = if should_auto_stop_shell(&findings, score) {
         proc_info.kill()
     } else {

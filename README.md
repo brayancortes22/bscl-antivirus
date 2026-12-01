@@ -3,7 +3,7 @@
 Antivirus de escritorio *User-Space* para Windows enfocado en proteger contra malware tradicional, documentos **PDF maliciosos** y **programas trampa / infostealers** (aplicaciones aparentemente legítimas que esconden scripts internos para robar contraseñas, cookies, tokens o billeteras), explicando en lenguaje claro qué intenta hacer cada archivo o proceso para que el usuario decida.
 
 ## Instalación y Auto-Actualización
-- **Descargar e Instalar (Windows x64):** Descarga `BSCL-Antivirus-0.1.1-x64-setup.exe` desde [GitHub Releases](https://github.com/brayancortes22/bscl-antivirus/releases/latest) (instalador NSIS `currentUser`, no requiere permisos de administrador).
+- **Descargar e Instalar (Windows x64):** Descarga `BSCL-Antivirus-0.1.2-x64-setup.exe` desde [GitHub Releases](https://github.com/brayancortes22/bscl-antivirus/releases/latest) (instalador NSIS `currentUser`, no requiere permisos de administrador).
 - **Actualización automática de la app (`tauri-plugin-updater`):** Consulta `https://github.com/brayancortes22/bscl-antivirus/releases/latest/download/latest.json`, verifica la firma criptográfica **Ed25519** (`.sig`) e instala nuevas versiones sin desinstalar manualmente.
 - **Actualización de reglas YARA en caliente (`rules_updater.rs`):** Descarga manifiestos HTTPS, valida `SHA-256` y compila con `yara-x` en staging antes de activar nuevas firmas.
 
