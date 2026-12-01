@@ -25,7 +25,13 @@ export function Sidebar({
   return (
     <aside className="rail" aria-label="Navegación principal">
       <div className="brand">
-        <ShieldCheck size={24} color="var(--signal-safe)" aria-hidden="true" />
+        <img
+          src="/logo.png"
+          alt="Logo de BSCL Antivirus"
+          width={32}
+          height={32}
+          style={{ borderRadius: "8px", flexShrink: 0, display: "block" }}
+        />
         <div>
           <h1 className="brand-title">BSCL Antivirus</h1>
           <div className="brand-sub">Escudo User-Space</div>
