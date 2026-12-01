@@ -45,7 +45,7 @@ pub async fn scan_path(state: State<'_, AppState>, path: String) -> Result<FullS
     let _ = state.storage.record_scan(&report);
 
     let mut auto_quarantined_id = None;
-    if !excluded && (report.risk_score >= 70 || intel.known_malicious) {
+    if !excluded && (intel.known_malicious || report.has_confirmed_malware_signal()) {
         if let Ok(rec) = state
             .vault
             .isolate_file(&state.storage, &PathBuf::from(&path), &report.summary_human)

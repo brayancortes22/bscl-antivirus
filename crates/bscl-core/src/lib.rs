@@ -5,8 +5,8 @@ pub mod scoring;
 pub mod types;
 pub mod yara_engine;
 
-use crate::analyzers::{archive, pdf, pe, script};
-use crate::hash::{sha256_bytes, shannon_entropy};
+use crate::analyzers::{archive, authenticode, pdf, pe, script};
+use crate::hash::{sha256_bytes, sha256_file, shannon_entropy};
 use crate::magic::{detect_file_kind, inspect_filename_deception};
 use crate::scoring::evaluate_findings;
 use crate::types::{FileKind, ScanConfig, ScanReport, ThreatFinding};
@@ -28,6 +28,11 @@ pub fn scan_file(
     let size_bytes = meta.len();
 
     if size_bytes > config.max_file_size_bytes {
+        if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+            if let Some((asar_findings, inner)) = scan_sibling_electron_asar(path, config) {
+                return build_oversized_electron_report(path, size_bytes, start, asar_findings, inner, config);
+            }
+        }
         return Err(format!(
             "El archivo supera el límite configurable de análisis ({} bytes > {} bytes)",
             size_bytes, config.max_file_size_bytes
@@ -55,11 +60,12 @@ pub fn scan_file(
     findings.extend(yara_findings);
 
     let mut scanned_inner_items = 0usize;
+    let mut is_signed_trusted = false;
     match detected_kind {
         FileKind::Pdf => findings.extend(pdf::analyze_pdf(&bytes)),
         FileKind::PeExecutable => {
-            findings.extend(pe::analyze_pe(&bytes, config));
-            findings.extend(script::analyze_embedded_text_bytes(&bytes, &file_name));
+            is_signed_trusted = authenticode::has_valid_windows_signature(path);
+            findings.extend(pe::analyze_pe(&bytes, config, is_signed_trusted));
             if let Some((asar_findings, inner)) = scan_sibling_electron_asar(path, config) {
                 scanned_inner_items += inner;
                 findings.extend(asar_findings);
@@ -99,6 +105,7 @@ pub fn scan_file(
         findings,
         yara_matches,
         scanned_inner_items,
+        is_signed_trusted,
         duration_ms: start.elapsed().as_millis() as u64,
     })
 }
@@ -125,4 +132,37 @@ fn scan_sibling_electron_asar(
         }
     }
     None
+}
+
+fn build_oversized_electron_report(
+    path: &Path,
+    size_bytes: u64,
+    start: Instant,
+    findings: Vec<ThreatFinding>,
+    scanned_inner_items: usize,
+    config: &ScanConfig,
+) -> Result<ScanReport, String> {
+    let sha256 = sha256_file(path).map_err(|e| format!("Error leyendo '{}': {e}", path.display()))?;
+    let is_signed_trusted = authenticode::has_valid_windows_signature(path);
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("unknown").to_string();
+    let (risk_score, verdict, recommended_action, summary_human) =
+        evaluate_findings(&file_name, &findings, config);
+
+    Ok(ScanReport {
+        target_path: path.display().to_string(),
+        file_name,
+        size_bytes,
+        sha256,
+        entropy: 0.0,
+        detected_kind: FileKind::PeExecutable,
+        verdict,
+        risk_score,
+        recommended_action,
+        summary_human,
+        findings,
+        yara_matches: Vec::new(),
+        scanned_inner_items,
+        is_signed_trusted,
+        duration_ms: start.elapsed().as_millis() as u64,
+    })
 }

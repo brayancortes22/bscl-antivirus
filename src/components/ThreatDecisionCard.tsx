@@ -46,7 +46,10 @@ export function ThreatDecisionCard({
               {isClean ? "Archivo verificado" : "Alerta de Decisión Informada"}
             </div>
             <div style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
-              {report.file_name} · Tipo real: {report.detected_kind} · {report.duration_ms} ms
+              {report.file_name} · Tipo real: {report.detected_kind}
+              {report.detected_kind === "pe_executable" &&
+                (report.is_signed_trusted ? " · Firma digital verificada" : " · Sin firma digital verificada")}
+              {` · ${report.duration_ms} ms`}
             </div>
           </div>
         </div>

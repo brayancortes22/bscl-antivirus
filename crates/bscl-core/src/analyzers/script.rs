@@ -18,7 +18,7 @@ const SCRIPT_RULES: &[ScriptRule] = &[
         points: 50,
         title: "Ejecuta PowerShell oculto o comandos codificados",
         explanation: "Intenta lanzar scripts de PowerShell en segundo plano sin ventana visible o decodificar instrucciones ocultas en Base64.",
-        pattern: r"(?i)(-(enc|encodedcommand)\b|frombase64string|invoke-expression|\biex\b|\s-w(indowstyle)?\s+hidden)",
+        pattern: r"(?i)(-(enc|encodedcommand)\s+[A-Za-z0-9+/=]{6,}|frombase64string|invoke-expression|\biex\b|\s-w(indowstyle)?\s+hidden)",
     },
     ScriptRule {
         id: "script.browser_wallet_theft",

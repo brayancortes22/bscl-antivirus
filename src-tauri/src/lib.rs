@@ -1,5 +1,6 @@
 mod autostart;
 mod commands;
+mod process_helpers;
 mod process_monitor;
 pub mod quarantine;
 mod quick_scan;

@@ -16,6 +16,7 @@ pub struct QuickScanSummary {
 }
 
 const MAX_QUICK_SCAN_FILES: usize = 350;
+const MAX_FILES_PER_FOLDER: usize = 120;
 
 /// Sweeps configured watched folders and Windows Startup folders automatically.
 pub fn run_quick_sweep(storage: &Storage, vault: &QuarantineVault, rules_dir: &Path) -> QuickScanSummary {
@@ -33,7 +34,8 @@ pub fn run_quick_sweep(storage: &Storage, vault: &QuarantineVault, rules_dir: &P
 
     let mut targets = Vec::new();
     for dir in folders {
-        collect_files_bounded(&dir, 0, 2, &mut targets);
+        let folder_cap = (targets.len() + MAX_FILES_PER_FOLDER).min(MAX_QUICK_SCAN_FILES);
+        collect_files_bounded(&dir, 0, 2, folder_cap, &mut targets);
         if targets.len() >= MAX_QUICK_SCAN_FILES {
             break;
         }
@@ -54,12 +56,13 @@ pub fn run_quick_sweep(storage: &Storage, vault: &QuarantineVault, rules_dir: &P
             continue;
         }
         let _ = storage.record_scan(&report);
-        if report.verdict == Verdict::Critical
+        if report.has_confirmed_malware_signal()
             && vault.isolate_file(storage, &file, &report.summary_human).is_ok()
         {
             quarantined_count += 1;
+        } else {
+            suspicious_reports.push(report);
         }
-        suspicious_reports.push(report);
     }
 
     QuickScanSummary {
@@ -71,8 +74,8 @@ pub fn run_quick_sweep(storage: &Storage, vault: &QuarantineVault, rules_dir: &P
     }
 }
 
-fn collect_files_bounded(dir: &Path, depth: usize, max_depth: usize, out: &mut Vec<PathBuf>) {
-    if depth > max_depth || !dir.is_dir() || out.len() >= MAX_QUICK_SCAN_FILES {
+fn collect_files_bounded(dir: &Path, depth: usize, max_depth: usize, cap: usize, out: &mut Vec<PathBuf>) {
+    if depth > max_depth || !dir.is_dir() || out.len() >= cap {
         return;
     }
     let Ok(entries) = fs::read_dir(dir) else { return };
@@ -80,11 +83,16 @@ fn collect_files_bounded(dir: &Path, depth: usize, max_depth: usize, out: &mut V
         let path = entry.path();
         if path.is_file() {
             out.push(path);
-        } else if path.is_dir() && depth < max_depth {
-            collect_files_bounded(&path, depth + 1, max_depth, out);
+        } else if path.is_dir() && depth < max_depth && !is_ignored_dev_dir(&path) {
+            collect_files_bounded(&path, depth + 1, max_depth, cap, out);
         }
-        if out.len() >= MAX_QUICK_SCAN_FILES {
+        if out.len() >= cap {
             break;
         }
     }
+}
+
+fn is_ignored_dev_dir(path: &Path) -> bool {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    matches!(name, ".git" | "node_modules" | "target" | ".venv" | "__pycache__")
 }

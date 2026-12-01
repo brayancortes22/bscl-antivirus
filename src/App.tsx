@@ -75,6 +75,7 @@ export function App() {
             alerts={guard.alerts}
             enabled={guard.settings.process_guard_enabled}
             onStopProcess={(pid) => void guard.terminateAlertProcess(pid)}
+            onTrustProcess={(alert) => void guard.trustAlertProcess(alert)}
             onDismiss={guard.dismissProcessAlert}
           />
         )}

@@ -15,7 +15,8 @@ Antivirus de escritorio *User-Space* para Windows enfocado en proteger contra ma
 - **Motor multi-capa aislado (`bscl-core` + `bscl-worker`):**
   - Identificación real por *magic bytes*, doble extensión engañosa y caracteres Unicode RTLO.
   - Escáner estructural de **PDFs** (`/JS`, `/JavaScript`, `/OpenAction`, `/AA`, `/Launch`, `/EmbeddedFile`, `/SubmitForm`, `/GoToR`).
-  - Inspección de ejecutables **PE** con `goblin` (entropía de secciones, tabla IAT, Authenticode, PyInstaller).
+  - Inspección de ejecutables **PE** con `goblin` + verificación nativa **Authenticode (`WinVerifyTrust`)**, entropía de secciones ejecutables, tabla IAT y PyInstaller.
+  - Política de decisiones sin sobresaltos: las alertas heurísticas notifican con claridad qué hace el proceso y esperan decisión del usuario antes de detener o aislar; solo el malware confirmado de alta confianza se detiene/aísla en cuarentena reversible con deduplicación anti-spam.
   - Desempaquetado seguro `.zip` / Electron `app.asar` con límites anti-*Zip Bomb* y anti-*Path Traversal*.
   - Motor **YARA-X** (`rules/*.yar`) + **Cuarentena cifrada (`AES-256-GCM`)** reversible con 1 clic.
   - Privacidad estricta: el contenido nunca se sube a la nube; consulta opcional únicamente de huella `SHA-256` contra Abuse.ch MalwareBazaar.

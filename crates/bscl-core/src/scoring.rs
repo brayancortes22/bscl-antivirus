@@ -1,4 +1,5 @@
 use crate::types::{ActionRecommendation, ScanConfig, ThreatFinding, Verdict};
+use std::collections::HashSet;
 
 /// Computes capped risk score, verdict, user recommendation, and plain-language summary.
 pub fn evaluate_findings(
@@ -6,7 +7,12 @@ pub fn evaluate_findings(
     findings: &[ThreatFinding],
     config: &ScanConfig,
 ) -> (u32, Verdict, ActionRecommendation, String) {
-    let raw_sum: u32 = findings.iter().map(|f| f.severity_points).sum();
+    let mut seen_ids = HashSet::new();
+    let raw_sum: u32 = findings
+        .iter()
+        .filter(|f| seen_ids.insert(f.id.as_str()))
+        .map(|f| f.severity_points)
+        .sum();
     let score = raw_sum.min(100);
 
     if score >= config.critical_score_threshold {

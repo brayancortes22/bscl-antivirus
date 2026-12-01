@@ -3,8 +3,13 @@ use bscl_core::types::{ScanConfig, ScanReport};
 use bscl_core::yara_engine::YaraEngine;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 #[derive(Serialize)]
 struct WorkerReq<'a> {
@@ -19,7 +24,7 @@ struct WorkerResp {
     error: Option<String>,
 }
 
-/// Executes untrusted file parsing inside `bscl-worker` subprocess when available, isolating parser crashes.
+/// Executes untrusted file parsing inside `bscl-worker` subprocess without opening any console window.
 pub fn scan_isolated(target: &Path, rules_dir: &Path) -> Result<ScanReport, String> {
     if let Some(worker_bin) = locate_worker_binary() {
         let payload = serde_json::to_string(&WorkerReq {
@@ -28,10 +33,14 @@ pub fn scan_isolated(target: &Path, rules_dir: &Path) -> Result<ScanReport, Stri
         })
         .map_err(|e| e.to_string())?;
 
-        let mut child = Command::new(worker_bin)
-            .stdin(Stdio::piped())
+        let mut cmd = Command::new(worker_bin);
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        cmd.creation_flags(CREATE_NO_WINDOW);
+
+        let mut child = cmd
             .spawn()
             .map_err(|e| format!("No se pudo iniciar worker aislado: {e}"))?;
 
@@ -53,7 +62,6 @@ pub fn scan_isolated(target: &Path, rules_dir: &Path) -> Result<ScanReport, Stri
         }
     }
 
-    // Fallback in-process scan if worker executable has not been built alongside yet.
     let yara = YaraEngine::from_dir(rules_dir)?;
     scan_file(target, &yara, &ScanConfig::default())
 }

@@ -101,8 +101,10 @@ pub fn analyze_asar_bytes(bytes: &[u8], config: &ScanConfig) -> (Vec<ThreatFindi
     let mut files = Vec::new();
     collect_asar_files(&root, "", &mut files);
 
-    if files.len() > config.max_archive_entries {
-        return (vec![bomb_finding("Paquete ASAR excede el número máximo de archivos permitidos")], 0);
+    // Electron ASAR bundles are uncompressed; real desktop apps often contain 1,000+ JS modules.
+    let asar_entry_limit = config.max_archive_entries.max(16_384);
+    if files.len() > asar_entry_limit {
+        return (vec![bomb_finding("Paquete ASAR excede el límite máximo seguro de archivos internos")], 0);
     }
 
     let mut findings = Vec::new();

@@ -19,6 +19,7 @@ pub struct WatcherThreatEvent {
 }
 
 const RESCAN_COOLDOWN_SECS: u64 = 5;
+const NOTIFY_COOLDOWN_SECS: u64 = 600;
 
 /// Starts an automatic recursive folder watcher over Downloads, Desktop, Documents, and user paths.
 pub fn start_folder_watcher(
@@ -41,7 +42,11 @@ pub fn start_folder_watcher(
         }
 
         let mut recent_paths: HashMap<PathBuf, Instant> = HashMap::new();
+        let mut notified_hashes: HashMap<String, Instant> = HashMap::new();
         let data_dir = Storage::data_dir();
+        let self_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(PathBuf::from));
 
         while let Ok(res) = rx.recv() {
             if !storage.load_settings().watcher_enabled {
@@ -52,7 +57,13 @@ pub fn start_folder_watcher(
                 continue;
             }
             for path in event.paths {
-                if !path.is_file() || path.starts_with(&data_dir) || is_temporary_download(&path) {
+                let in_self_dir = self_dir.as_ref().is_some_and(|d| path.starts_with(d));
+                if !path.is_file()
+                    || path.starts_with(&data_dir)
+                    || in_self_dir
+                    || is_temporary_download(&path)
+                    || is_ignored_dev_path(&path)
+                {
                     continue;
                 }
                 if let Some(last) = recent_paths.get(&path) {
@@ -66,7 +77,7 @@ pub fn start_folder_watcher(
                 }
 
                 std::thread::sleep(Duration::from_millis(350));
-                process_detected_file(&app, &storage, &vault, &rules_dir, &path);
+                process_detected_file(&app, &storage, &vault, &rules_dir, &path, &mut notified_hashes);
             }
         }
     });
@@ -78,50 +89,66 @@ fn process_detected_file(
     vault: &QuarantineVault,
     rules_dir: &Path,
     path: &Path,
+    notified_hashes: &mut HashMap<String, Instant>,
 ) {
     let Ok(report) = scan_isolated(path, rules_dir) else {
         return;
     };
-    if storage.is_excluded(&report.sha256) {
+    if storage.is_excluded(&report.sha256) || report.verdict == Verdict::Clean {
         return;
     }
+
+    if let Some(last) = notified_hashes.get(&report.sha256) {
+        if last.elapsed() < Duration::from_secs(NOTIFY_COOLDOWN_SECS) {
+            return;
+        }
+    }
+    notified_hashes.insert(report.sha256.clone(), Instant::now());
+    if notified_hashes.len() > 1000 {
+        notified_hashes.clear();
+    }
+
     let _ = storage.record_scan(&report);
 
-    match report.verdict {
-        Verdict::Critical => {
-            let q_res = vault.isolate_file(storage, path, &report.summary_human);
-            let _ = app
-                .notification()
-                .builder()
-                .title("BSCL Antivirus — Amenaza Crítica Aislada")
-                .body(&report.summary_human)
-                .show();
-            let _ = app.emit(
-                "bscl://threat-alert",
-                WatcherThreatEvent {
-                    report,
-                    quarantined: q_res.is_ok(),
-                    quarantine_id: q_res.ok().map(|q| q.id),
-                },
-            );
-        }
-        Verdict::Suspicious => {
-            let _ = app
-                .notification()
-                .builder()
-                .title("BSCL Antivirus — Archivo Sospechoso Detectado")
-                .body(&report.summary_human)
-                .show();
-            let _ = app.emit(
-                "bscl://threat-alert",
-                WatcherThreatEvent {
-                    report,
-                    quarantined: false,
-                    quarantine_id: None,
-                },
-            );
-        }
-        Verdict::Clean => {}
+    if report.has_confirmed_malware_signal() {
+        let q_res = vault.isolate_file(storage, path, &report.summary_human);
+        let body = format!(
+            "{} — Acción previa: aislado en Cuarentena Cifrada AES-256 (reversible si confías en él).",
+            report.summary_human
+        );
+        let _ = app
+            .notification()
+            .builder()
+            .title("BSCL Antivirus — Amenaza Confirmada Aislada")
+            .body(&body)
+            .show();
+        let _ = app.emit(
+            "bscl://threat-alert",
+            WatcherThreatEvent {
+                report,
+                quarantined: q_res.is_ok(),
+                quarantine_id: q_res.ok().map(|q| q.id),
+            },
+        );
+    } else {
+        let body = format!(
+            "{} — Acción tomada: Ninguna todavía (esperando tu decisión en BSCL).",
+            report.summary_human
+        );
+        let _ = app
+            .notification()
+            .builder()
+            .title("BSCL Antivirus — Revisión Requerida (Sin Aislar)")
+            .body(&body)
+            .show();
+        let _ = app.emit(
+            "bscl://threat-alert",
+            WatcherThreatEvent {
+                report,
+                quarantined: false,
+                quarantine_id: None,
+            },
+        );
     }
 }
 
@@ -132,4 +159,11 @@ fn is_temporary_download(path: &Path) -> bool {
         .map(|s| s.to_lowercase())
         .unwrap_or_default();
     matches!(ext.as_str(), "crdownload" | "part" | "tmp" | "download" | "bsclq")
+}
+
+fn is_ignored_dev_path(path: &Path) -> bool {
+    path.components().any(|c| {
+        let s = c.as_os_str().to_string_lossy();
+        matches!(s.as_ref(), ".git" | "node_modules" | "target" | ".venv" | "__pycache__")
+    })
 }

@@ -90,6 +90,19 @@ export function useScanner(onQuarantineChanged: () => void) {
     try {
       const summary = await invokeQuickScan();
       setQuickSummary(summary);
+      if (summary.suspicious_reports.length > 0) {
+        setActiveOutcome({
+          report: summary.suspicious_reports[0],
+          intel: {
+            checked: false,
+            known_malicious: false,
+            family: null,
+            source: "Escaneo rápido de carpetas",
+          },
+          excluded: false,
+          auto_quarantined_id: null,
+        });
+      }
       await refreshHistory();
       if (summary.quarantined_count > 0) onQuarantineChanged();
     } catch (err) {

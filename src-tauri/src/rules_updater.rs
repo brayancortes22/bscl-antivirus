@@ -26,17 +26,10 @@ pub struct RulesUpdateResult {
     pub message: String,
 }
 
-/// Copies bundled `.yar` rules into the writable user rules directory when empty.
+/// Copies or syncs bundled `.yar` rules into the writable user rules directory unless remote feed lock exists.
 pub fn seed_default_rules(bundled_dir: &Path, active_dir: &Path) {
     let _ = fs::create_dir_all(active_dir);
-    let has_yar = fs::read_dir(active_dir)
-        .map(|it| {
-            it.flatten()
-                .any(|e| e.path().extension().and_then(|x| x.to_str()) == Some("yar"))
-        })
-        .unwrap_or(false);
-
-    if has_yar || !bundled_dir.is_dir() {
+    if !bundled_dir.is_dir() || active_dir.join(".remote_feed.lock").exists() {
         return;
     }
 
@@ -45,7 +38,15 @@ pub fn seed_default_rules(bundled_dir: &Path, active_dir: &Path) {
             let p = entry.path();
             if p.extension().and_then(|x| x.to_str()) == Some("yar") {
                 if let Some(name) = p.file_name() {
-                    let _ = fs::copy(&p, active_dir.join(name));
+                    let dst = active_dir.join(name);
+                    let needs_sync = match (fs::read(&p), fs::read(&dst)) {
+                        (Ok(src_bytes), Ok(dst_bytes)) => sha256_bytes(&src_bytes) != sha256_bytes(&dst_bytes),
+                        (Ok(_), Err(_)) => true,
+                        _ => false,
+                    };
+                    if needs_sync {
+                        let _ = fs::copy(&p, dst);
+                    }
                 }
             }
         }
@@ -122,6 +123,7 @@ pub async fn sync_rules_from_manifest(
         }
     }
     let _ = fs::remove_dir_all(&staging);
+    let _ = fs::write(active_dir.join(".remote_feed.lock"), &manifest.version);
 
     Ok(RulesUpdateResult {
         updated: true,

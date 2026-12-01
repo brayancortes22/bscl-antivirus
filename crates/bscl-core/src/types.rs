@@ -98,5 +98,25 @@ pub struct ScanReport {
     pub findings: Vec<ThreatFinding>,
     pub yara_matches: Vec<String>,
     pub scanned_inner_items: usize,
+    pub is_signed_trusted: bool,
     pub duration_ms: u64,
+}
+
+impl ScanReport {
+    /// Returns true only when high-confidence malware evidence (not generic PE heuristics) matched.
+    pub fn has_confirmed_malware_signal(&self) -> bool {
+        if self.verdict != Verdict::Critical {
+            return false;
+        }
+        self.findings.iter().any(|f| {
+            matches!(
+                f.category,
+                ThreatCategory::KnownSignature
+                    | ThreatCategory::InfostealerScript
+                    | ThreatCategory::MaliciousPdf
+                    | ThreatCategory::DeceptiveExtension
+                    | ThreatCategory::ArchiveBomb
+            )
+        })
+    }
 }

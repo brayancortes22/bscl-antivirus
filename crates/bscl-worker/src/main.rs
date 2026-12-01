@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use bscl_core::scan_file;
 use bscl_core::types::ScanConfig;
 use bscl_core::yara_engine::YaraEngine;

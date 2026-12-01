@@ -172,7 +172,7 @@ fn detects_electron_asar_automatically_when_scanning_sibling_exe() {
     let yara = YaraEngine::from_dir(&rules_dir).expect("compile rules");
 
     let exe_path = dir.join("MusicaPro.exe");
-    let mut fake_pe = vec![0u8; 0x90];
+    let mut fake_pe = vec![0u8; 1024];
     fake_pe[0..2].copy_from_slice(b"MZ");
     fake_pe[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
     fake_pe[0x80..0x84].copy_from_slice(b"PE\0\0");
@@ -199,5 +199,65 @@ fn detects_electron_asar_automatically_when_scanning_sibling_exe() {
     let report = scan_file(&exe_path, &yara, &ScanConfig::default()).expect("scan exe");
     assert_eq!(report.verdict, Verdict::Critical);
     assert!(report.findings.iter().any(|f| f.technical_evidence.contains("asar:preload.js")));
+
+    let strict = ScanConfig {
+        max_file_size_bytes: 512,
+        ..ScanConfig::default()
+    };
+    let oversized_report = scan_file(&exe_path, &yara, &strict).expect("scan oversized electron app");
+    assert_eq!(oversized_report.verdict, Verdict::Critical);
+    assert!(oversized_report.scanned_inner_items >= 1);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ignores_harmless_pdf_zoom_openaction_font_subset_and_stream_noise() {
+    let dir = temp_test_dir("pdf_clean");
+    let rules_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rules");
+    let yara = YaraEngine::from_dir(&rules_dir).expect("compile rules");
+
+    let pdf_path = dir.join("cookbook_clean.pdf");
+    let clean_pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OpenAction [3 0 R /XYZ null null 1] >>\nendobj\n2 0 obj\n<< /Type /Pages /Count 1 /Kids [3 0 R] >>\nendobj\n3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> >>\nendobj\n4 0 obj\n<< /Type /Font /Subtype /TrueType /BaseFont /JSAPJA+Roboto-Light >>\nendobj\n5 0 obj\n<< /Length 24 >>\nstream\nabc/JS@\x90/AA7/LaunchXYZ\nendstream\nendobj\n%%EOF";
+    fs::write(&pdf_path, clean_pdf).expect("write clean pdf");
+
+    let report = scan_file(&pdf_path, &yara, &ScanConfig::default()).expect("scan clean pdf");
+    assert_eq!(report.verdict, Verdict::Clean, "findings: {:?}", report.findings);
+    assert_eq!(report.risk_score, 0, "findings: {:?}", report.findings);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn does_not_stack_benign_helpers_across_large_electron_asar() {
+    let dir = temp_test_dir("asar_clean_large");
+    let rules_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rules");
+    let yara = YaraEngine::from_dir(&rules_dir).expect("compile rules");
+
+    let chunk = b"const decoded = atob('SGVsbG8=');";
+    let mut entries = Vec::new();
+    let mut blob = Vec::new();
+    for i in 0..300 {
+        let offset = blob.len();
+        blob.extend_from_slice(chunk);
+        entries.push(format!(r#""mod_{i}.js":{{"size":{},"offset":"{offset}"}}"#, chunk.len()));
+    }
+    let header_json = format!(r#"{{"files":{{{}}}}}"#, entries.join(","));
+    let mut padded = header_json.into_bytes();
+    while padded.len() % 4 != 0 {
+        padded.push(b' ');
+    }
+    let jlen = padded.len() as u32;
+    let mut asar = Vec::new();
+    asar.extend_from_slice(&4u32.to_le_bytes());
+    asar.extend_from_slice(&(jlen + 8).to_le_bytes());
+    asar.extend_from_slice(&(jlen + 4).to_le_bytes());
+    asar.extend_from_slice(&jlen.to_le_bytes());
+    asar.extend_from_slice(&padded);
+    asar.extend_from_slice(&blob);
+
+    let asar_path = dir.join("app.asar");
+    fs::write(&asar_path, &asar).expect("write large asar");
+    let report = scan_file(&asar_path, &yara, &ScanConfig::default()).expect("scan large asar");
+    assert_eq!(report.verdict, Verdict::Clean, "findings: {:?}", report.findings);
+    assert!(report.risk_score < 30);
     let _ = fs::remove_dir_all(&dir);
 }

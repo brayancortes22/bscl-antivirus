@@ -34,6 +34,7 @@ export interface ScanReport {
   findings: ThreatFinding[];
   yara_matches: string[];
   scanned_inner_items: number;
+  is_signed_trusted?: boolean;
   duration_ms: number;
 }
 
@@ -81,6 +82,8 @@ export interface ProcessAlert {
   summary_human: string;
   detected_at: string;
   auto_stopped: boolean;
+  pre_action_detail?: string;
+  sha256?: string | null;
 }
 
 export interface QuickScanSummary {

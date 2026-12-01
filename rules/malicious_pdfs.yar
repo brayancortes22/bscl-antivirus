@@ -5,11 +5,11 @@ rule BSCL_PDF_AutoExec_Javascript {
         severity = "high"
     strings:
         $pdf_hdr = "%PDF-"
-        $open = "/OpenAction"
-        $aa = "/AA"
-        $js1 = "/JavaScript"
-        $js2 = "/JS"
-        $launch = "/Launch"
+        $open = /\/OpenAction[\s\[<0-9]/
+        $aa = /\/AA[\s\[<0-9]/
+        $js1 = /\/JavaScript[\s\/<\(]/
+        $js2 = /\/JS[\s\/<\(\[]/
+        $launch = /\/Launch[\s\/<]/
     condition:
-        $pdf_hdr at 0 and (($open or $aa) and ($js1 or $js2) or $launch)
+        $pdf_hdr at 0 and ((($open or $aa) and ($js1 or $js2)) or $launch)
 }

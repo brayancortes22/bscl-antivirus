@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import {
+  excludeSha256,
   getSettings,
   stopSuspiciousProcess,
   subscribeProcessAlerts,
@@ -43,11 +44,19 @@ export function useProcessGuard() {
     setAlerts((prev) => prev.filter((item) => item.pid !== pid));
   }, []);
 
+  const trustAlertProcess = useCallback(async (alert: ProcessAlert) => {
+    if (alert.sha256) {
+      await excludeSha256(alert.sha256, `Proceso confiable: ${alert.process_name}`);
+    }
+    setAlerts((prev) => prev.filter((item) => item.pid !== alert.pid));
+  }, []);
+
   return {
     alerts,
     settings,
     saveSettings,
     terminateAlertProcess,
     dismissProcessAlert,
+    trustAlertProcess,
   };
 }

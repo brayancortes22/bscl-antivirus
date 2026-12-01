@@ -5,6 +5,7 @@ interface ProcessGuardViewProps {
   alerts: ProcessAlert[];
   enabled: boolean;
   onStopProcess: (pid: number) => void;
+  onTrustProcess: (alert: ProcessAlert) => void;
   onDismiss: (pid: number) => void;
 }
 
@@ -12,6 +13,7 @@ export function ProcessGuardView({
   alerts,
   enabled,
   onStopProcess,
+  onTrustProcess,
   onDismiss,
 }: ProcessGuardViewProps) {
   return (
@@ -43,19 +45,24 @@ export function ProcessGuardView({
                     <span style={{ fontWeight: 600 }}>
                       {alert.parent_name} → {alert.process_name} (PID {alert.pid})
                     </span>
-                    {alert.auto_stopped && (
-                      <span className="pill pill-danger">Detenido automáticamente</span>
-                    )}
+                    <span className={`pill ${alert.auto_stopped ? "pill-danger" : "pill-warn"}`}>
+                      {alert.auto_stopped ? "Detenido automáticamente" : "Esperando tu decisión"}
+                    </span>
                   </div>
                   <div style={{ fontSize: "13.5px", color: "var(--text-primary)", marginTop: "4px" }}>
                     {alert.summary_human}
                   </div>
+                  {alert.pre_action_detail && (
+                    <div style={{ fontSize: "12.5px", color: "var(--text-secondary)", marginTop: "3px" }}>
+                      {alert.pre_action_detail}
+                    </div>
+                  )}
                   <div className="mono" style={{ fontSize: "12px", color: "var(--text-muted)", marginTop: "4px", wordBreak: "break-all" }}>
                     {alert.command_line}
                   </div>
                 </div>
 
-                <div style={{ display: "flex", gap: "8px" }}>
+                <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
                   {!alert.auto_stopped && (
                     <button
                       type="button"
@@ -64,6 +71,11 @@ export function ProcessGuardView({
                     >
                       <OctagonX size={15} aria-hidden="true" />
                       <span>Detener proceso</span>
+                    </button>
+                  )}
+                  {alert.sha256 && (
+                    <button type="button" className="btn btn-warn" onClick={() => onTrustProcess(alert)}>
+                      Confiar y Excluir
                     </button>
                   )}
                   <button type="button" className="btn" onClick={() => onDismiss(alert.pid)}>
