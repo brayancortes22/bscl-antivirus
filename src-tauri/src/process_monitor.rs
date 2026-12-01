@@ -1,0 +1,177 @@
+use crate::process_helpers::{
+    check_and_record_cooldown, is_cached_or_excluded, is_self_child, notify_process_alert,
+    parent_proc_name, should_auto_stop_shell, should_skip_executable, ExeCacheEntry,
+};
+pub use crate::process_helpers::kill_process_by_pid;
+use crate::quarantine::QuarantineVault;
+use crate::storage::Storage;
+use crate::worker_client::scan_isolated;
+use bscl_core::analyzers::script::analyze_script_text;
+use bscl_core::types::Verdict;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use sysinfo::{Pid, Process, ProcessesToUpdate, System};
+use tauri::AppHandle;
+
+const WATCHED_SHELLS: &[&str] = &["powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe"];
+
+/// Automatically inspects newly launched user processes without scanning self/system baseline on boot.
+pub fn start_process_monitor(app: AppHandle, storage: Arc<Storage>, vault: Arc<QuarantineVault>, rules_dir: PathBuf) {
+    std::thread::spawn(move || {
+        let mut sys = System::new();
+        let self_pid = std::process::id();
+        let self_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from));
+
+        sys.refresh_processes(ProcessesToUpdate::All, true);
+        let mut seen_pids: HashSet<u32> = sys.processes().keys().map(|p| p.as_u32()).collect();
+        let mut exe_cache: HashMap<PathBuf, ExeCacheEntry> = HashMap::new();
+        let mut alert_cooldowns: HashMap<String, Instant> = HashMap::new();
+
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            if !storage.load_settings().process_guard_enabled { continue; }
+            sys.refresh_processes(ProcessesToUpdate::All, true);
+
+            for (pid, proc_info) in sys.processes() {
+                let pid_u32 = pid.as_u32();
+                if pid_u32 == self_pid || !seen_pids.insert(pid_u32) || is_self_child(proc_info, self_pid) { continue; }
+
+                let name_lower = proc_info.name().to_string_lossy().to_lowercase();
+                if WATCHED_SHELLS.contains(&name_lower.as_str()) {
+                    inspect_shell_cmdline(&app, &sys, &mut alert_cooldowns, pid_u32, proc_info, &name_lower);
+                    continue;
+                }
+
+                if let Some(exe_path) = proc_info.exe() {
+                    if should_skip_executable(exe_path, &name_lower, self_dir.as_deref()) { continue; }
+                    inspect_new_process_binary(&app, &storage, &vault, &rules_dir, &sys, &mut exe_cache, &mut alert_cooldowns, pid_u32, proc_info, exe_path);
+                }
+            }
+            if seen_pids.len() > 4000 {
+                seen_pids.retain(|p| sys.process(Pid::from_u32(*p)).is_some());
+            }
+        }
+    });
+}
+
+fn inspect_shell_cmdline(
+    app: &AppHandle,
+    sys: &System,
+    alert_cooldowns: &mut HashMap<String, Instant>,
+    pid_u32: u32,
+    proc_info: &Process,
+    name: &str,
+) {
+    let cmd_joined = proc_info
+        .cmd()
+        .iter()
+        .map(|c| c.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if cmd_joined.trim().is_empty() {
+        return;
+    }
+
+    let findings = analyze_script_text(&cmd_joined, name);
+    let score: u32 = findings.iter().map(|f| f.severity_points).sum();
+    if score < 30 {
+        return;
+    }
+
+    let key = format!("shell:{name}:{}", cmd_joined.chars().take(120).collect::<String>());
+    if !check_and_record_cooldown(alert_cooldowns, &key) {
+        return;
+    }
+
+    let parent_name = parent_proc_name(sys, proc_info);
+    let auto_stopped = if should_auto_stop_shell(&findings, score) {
+        proc_info.kill()
+    } else {
+        false
+    };
+    let reason = findings
+        .first()
+        .map(|f| f.explanation_human.as_str())
+        .unwrap_or("Script sospechoso detectado en ejecución.");
+    let summary = format!("El programa '{parent_name}' ejecutó '{name}' (PID {pid_u32}): {reason}");
+    let pre_action_detail = if auto_stopped {
+        "Detenido automáticamente por script malicioso confirmado antes de ejecutarse."
+    } else {
+        "No detenido todavía: esperando tu decisión en BSCL (Detener o Ignorar)."
+    }
+    .to_string();
+
+    notify_process_alert(
+        app,
+        pid_u32,
+        proc_info,
+        &parent_name,
+        &cmd_joined,
+        score.min(100),
+        summary,
+        auto_stopped,
+        pre_action_detail,
+        None,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inspect_new_process_binary(
+    app: &AppHandle,
+    storage: &Storage,
+    vault: &QuarantineVault,
+    rules_dir: &Path,
+    sys: &System,
+    exe_cache: &mut HashMap<PathBuf, ExeCacheEntry>,
+    alert_cooldowns: &mut HashMap<String, Instant>,
+    pid_u32: u32,
+    proc_info: &Process,
+    exe_path: &Path,
+) {
+    let modified = std::fs::metadata(exe_path).ok().and_then(|m| m.modified().ok());
+    if is_cached_or_excluded(storage, exe_cache, exe_path, modified) {
+        return;
+    }
+
+    let Ok(report) = scan_isolated(exe_path, rules_dir) else { return };
+    exe_cache.insert(exe_path.to_path_buf(), (modified, report.sha256.clone(), report.verdict));
+    if storage.is_excluded(&report.sha256) || report.verdict == Verdict::Clean {
+        return;
+    }
+
+    if !check_and_record_cooldown(alert_cooldowns, &format!("exe:{}", report.sha256)) {
+        return;
+    }
+
+    let _ = storage.record_scan(&report);
+    let auto_stopped = if report.has_confirmed_malware_signal() && !report.is_signed_trusted {
+        let killed = proc_info.kill();
+        let _ = vault.isolate_file(storage, exe_path, &report.summary_human);
+        killed
+    } else {
+        false
+    };
+
+    let parent_name = parent_proc_name(sys, proc_info);
+    let pre_action_detail = if auto_stopped {
+        "Detenido y aislado en Cuarentena AES-256 por firma maliciosa confirmada (reversible)."
+    } else {
+        "Programa NO detenido ni aislado: revisa qué hace y decide en BSCL."
+    }
+    .to_string();
+
+    notify_process_alert(
+        app,
+        pid_u32,
+        proc_info,
+        &parent_name,
+        &exe_path.display().to_string(),
+        report.risk_score,
+        report.summary_human,
+        auto_stopped,
+        pre_action_detail,
+        Some(report.sha256),
+    );
+}
