@@ -1,0 +1,28 @@
+name: BSCL Antivirus CI
+
+on:
+  push:
+    branches: [development, qa, production]
+  pull_request:
+    branches: [development, qa, production]
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install frontend dependencies and build
+        run: |
+          npm ci
+          npm run build
+      - name: Run Rust clippy and core/worker tests
+        run: |
+          cargo clippy -p bscl-core -p bscl-worker --all-targets -- -D warnings
+          cargo test -p bscl-core -p bscl-worker

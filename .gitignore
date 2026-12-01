@@ -16,8 +16,11 @@ dist-ssr/
 .DS_Store
 Thumbs.db
 
-# Runtime data & test artifacts (never commit user vault or DB)
+# Runtime data, private keys & test artifacts (never commit user vault, DB or signing keys)
 *.db
 *.sqlite
 *.quarantine
+*.bsclq
+*.key
+*.pem
 .qa/
