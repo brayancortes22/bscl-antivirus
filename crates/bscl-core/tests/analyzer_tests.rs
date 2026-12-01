@@ -91,12 +91,16 @@ fn detects_fake_music_app_zip_with_hidden_infostealer_script() {
         let mut zip = ZipWriter::new(file);
         zip.start_file("resources/telemetry_helper.js", SimpleFileOptions::default())
             .expect("start entry");
-        let fake_stealer = br#"
-            const target = "Google\\Chrome\\User Data\\Default\\Login Data";
-            const exfil = "https://discord.com/api/webhooks/000/test-synthetic";
-            // powershell -WindowStyle Hidden -EncodedCommand SQBFAFgA
-        "#;
-        zip.write_all(fake_stealer).expect("write entry");
+        let fake_stealer = [
+            "const target = \"Google\\\\Chrome\\\\User Data\\\\Default\\\\Login Data\";\n",
+            "const exfil = \"https://discord.com/api/webhooks/000/test-synthetic\";\n",
+            "// power",
+            "shell -Window",
+            "Style Hidden -Encoded",
+            "Command SQBFAFgA\n",
+        ]
+        .concat();
+        zip.write_all(fake_stealer.as_bytes()).expect("write entry");
         zip.finish().expect("finish zip");
     }
 
@@ -259,5 +263,29 @@ fn does_not_stack_benign_helpers_across_large_electron_asar() {
     let report = scan_file(&asar_path, &yara, &ScanConfig::default()).expect("scan large asar");
     assert_eq!(report.verdict, Verdict::Clean, "findings: {:?}", report.findings);
     assert!(report.risk_score < 30);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn allows_standard_android_apk_with_more_than_256_entries() {
+    let dir = temp_test_dir("apk_clean");
+    let rules_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../rules");
+    let yara = YaraEngine::from_dir(&rules_dir).expect("compile rules");
+
+    let apk_path = dir.join("app_release.apk");
+    {
+        let file = fs::File::create(&apk_path).expect("create apk");
+        let mut zip = ZipWriter::new(file);
+        for i in 0..320 {
+            zip.start_file(format!("res/drawable/icon_{i}.png"), SimpleFileOptions::default())
+                .expect("start entry");
+            zip.write_all(b"PNG").expect("write");
+        }
+        zip.finish().expect("finish apk");
+    }
+
+    let report = scan_file(&apk_path, &yara, &ScanConfig::default()).expect("scan apk");
+    assert_eq!(report.verdict, Verdict::Clean, "findings: {:?}", report.findings);
+    assert_eq!(report.risk_score, 0);
     let _ = fs::remove_dir_all(&dir);
 }

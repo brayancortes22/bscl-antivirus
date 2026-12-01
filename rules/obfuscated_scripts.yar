@@ -11,5 +11,5 @@ rule BSCL_Obfuscated_Powershell_Dropper {
         $iex = "Invoke-Expression" nocase
         $dl = "Invoke-WebRequest" nocase
     condition:
-        $ps and (($enc and $hidden) or ($b64 and $iex) or ($hidden and $dl))
+        (filesize < 2 or uint16(0) != 0x5A4D) and $ps and (($enc and $hidden) or ($b64 and $iex) or ($hidden and $dl))
 }

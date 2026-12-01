@@ -15,6 +15,17 @@ pub fn analyze_zip_bytes(
     config: &ScanConfig,
     depth: usize,
 ) -> (Vec<ThreatFinding>, usize) {
+    analyze_zip_bytes_with_limits(bytes, config, depth, config.max_archive_entries, config.max_archive_uncompressed_bytes)
+}
+
+/// Variant allowing calibrated higher entry/size limits for structured containers like `.apk`, `.jar`, or `.docx`.
+pub fn analyze_zip_bytes_with_limits(
+    bytes: &[u8],
+    config: &ScanConfig,
+    depth: usize,
+    entry_limit: usize,
+    uncompressed_limit: u64,
+) -> (Vec<ThreatFinding>, usize) {
     if depth >= config.max_archive_depth {
         return (vec![bomb_finding("Profundidad máxima de archivos comprimidos alcanzada")], 0);
     }
@@ -23,12 +34,12 @@ pub fn analyze_zip_bytes(
         return (Vec::new(), 0);
     };
 
-    if archive.len() > config.max_archive_entries {
+    if archive.len() > entry_limit {
         return (
             vec![bomb_finding(&format!(
                 "Demasiadas entradas internas ({} > {})",
                 archive.len(),
-                config.max_archive_entries
+                entry_limit
             ))],
             0,
         );
@@ -62,7 +73,7 @@ pub fn analyze_zip_bytes(
 
         let declared = entry.size();
         total_uncompressed = total_uncompressed.saturating_add(declared);
-        if total_uncompressed > config.max_archive_uncompressed_bytes {
+        if total_uncompressed > uncompressed_limit {
             findings.push(bomb_finding("Tamaño descomprimido excede el límite seguro (posible Zip Bomb)"));
             break;
         }
