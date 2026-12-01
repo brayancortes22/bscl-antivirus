@@ -8,8 +8,15 @@ import {
   scanPath,
   subscribeThreatAlerts,
   subscribeTrayQuickScan,
+  subscribeWatcherActivity,
 } from "../services/tauriBridge";
-import type { FullScanOutcome, QuickScanSummary, ScanHistoryItem, ScanReport } from "../types/antivirus";
+import type {
+  FullScanOutcome,
+  QuickScanSummary,
+  ScanHistoryItem,
+  ScanReport,
+  WatcherActivityEvent,
+} from "../types/antivirus";
 
 function toQuickOutcome(report: ScanReport): FullScanOutcome {
   return {
@@ -27,6 +34,7 @@ export function useScanner(onQuarantineChanged: () => void) {
   const [activeOutcome, setActiveOutcome] = useState<FullScanOutcome | null>(null);
   const [pendingQueue, setPendingQueue] = useState<ScanReport[]>([]);
   const [quickSummary, setQuickSummary] = useState<QuickScanSummary | null>(null);
+  const [watcherActivity, setWatcherActivity] = useState<WatcherActivityEvent | null>(null);
   const [history, setHistory] = useState<ScanHistoryItem[]>([]);
 
   const refreshHistory = useCallback(async () => {
@@ -136,6 +144,7 @@ export function useScanner(onQuarantineChanged: () => void) {
     void refreshHistory();
     let unlistenThreat: (() => void) | undefined;
     let unlistenTray: (() => void) | undefined;
+    let unlistenWatcher: (() => void) | undefined;
 
     void subscribeThreatAlerts((payload) => {
       setActiveOutcome({
@@ -150,12 +159,22 @@ export function useScanner(onQuarantineChanged: () => void) {
       unlistenThreat = fn;
     });
 
+    void subscribeWatcherActivity((event) => {
+      setWatcherActivity(event);
+      if (event.status !== "scanning") {
+        void refreshHistory();
+      }
+    }).then((fn) => {
+      unlistenWatcher = fn;
+    });
+
     void subscribeTrayQuickScan(() => void quickScanRef.current()).then((fn) => {
       unlistenTray = fn;
     });
 
     return () => {
       unlistenThreat?.();
+      unlistenWatcher?.();
       unlistenTray?.();
     };
   }, [onQuarantineChanged, refreshHistory]);
@@ -165,6 +184,7 @@ export function useScanner(onQuarantineChanged: () => void) {
     error,
     statusMessage,
     activeOutcome,
+    watcherActivity,
     pendingCount: pendingQueue.length,
     quickSummary,
     history,
@@ -173,6 +193,7 @@ export function useScanner(onQuarantineChanged: () => void) {
     browseAndScan,
     dismissOutcome: advanceQueueOrClear,
     dismissQuickSummary: () => setQuickSummary(null),
+    dismissWatcherActivity: () => setWatcherActivity(null),
     clearMessages: () => {
       setError(null);
       setStatusMessage(null);

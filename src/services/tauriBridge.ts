@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -13,6 +14,7 @@ import type {
   RulesUpdateResult,
   ScanHistoryItem,
   ScanReport,
+  WatcherActivityEvent,
 } from "../types/antivirus";
 
 declare global {
@@ -139,16 +141,18 @@ export async function checkAndInstallAppUpdate(): Promise<string> {
   if (!isTauriRuntime()) {
     return "Modo vista web: el auto-actualizador Ed25519 opera en la aplicación desktop instalada.";
   }
+  const currentVersion = await getVersion().catch(() => "local");
   try {
     const update = await check();
     if (!update) {
-      return "BSCL Antivirus v0.1.0 está al día.";
+      return `BSCL Antivirus v${currentVersion} está al día.`;
     }
     await update.downloadAndInstall();
     await relaunch();
-    return `Actualización ${update.version} instalada.`;
-  } catch {
-    return "Instalación local v0.1.0 activa (sin servidor de releases remoto configurado aún).";
+    return `Actualización v${update.version} instalada.`;
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return `Instalación v${currentVersion} activa (no se pudo conectar al servidor de releases: ${detail}).`;
   }
 }
 
@@ -175,4 +179,11 @@ export async function subscribeProcessAlerts(
 export async function subscribeTrayQuickScan(handler: () => void): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<unknown>("bscl://tray-quick-scan", () => handler());
+}
+
+export async function subscribeWatcherActivity(
+  handler: (payload: WatcherActivityEvent) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriRuntime()) return () => {};
+  return listen<WatcherActivityEvent>("bscl://watcher-activity", (event) => handler(event.payload));
 }

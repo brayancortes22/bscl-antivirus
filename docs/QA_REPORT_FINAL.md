@@ -1,20 +1,21 @@
 # Reporte Final de Calidad y Convergencia — BSCL Antivirus
 
-- **Fecha de verificación:** 2026-11-30
-- **Rama Git:** `development`
-- **Versión:** `0.1.0`
+- **Fecha de verificación:** 2026-12-01
+- **Ramas Git:** `development` -> `qa` -> `production`
+- **Versión:** `0.1.1`
 
-## 1. Evidencia de Pruebas Automatizadas
+## 1. Evidencia de Pruebas Automatizadas (v0.1.1)
 | Suite / Comando | Alcance | Resultado |
 | :--- | :--- | :--- |
-| `sloplint.mjs` (`src/styles/tokens.css`) | Auditoría de contraste, tokens y diseño Hallmark Floor | **0 FAIL, 0 REFLEX, 0 WARN** |
-| `cargo clippy --workspace --all-targets` | Análisis estático Rust completo | **0 errores / 0 warnings** (`1.88s`) |
-| `cargo test --workspace` (`bscl-core`) | EICAR, PDF `/OpenAction`+`/JS`, PDF limpio (`/OpenAction [zoom]`, fuente `/JSAPJA+`, bytes binarios), ZIP app de música con script infostealer, Electron `app.asar` directo y hermano de `.exe` (incluyendo `.exe` > `max_file_size_bytes`), Electron ASAR > 256 módulos sin falsos acumulados, anti-Path-Traversal, anti-Zip-Bomb | **9 passed; 0 failed** (`0.29s`) |
-| `cargo test --workspace` (`bscl-antivirus`) | Bóveda AES-256-GCM (aislar, verificar cifrado, restaurar con SHA-256 exacto y exclusión), rechazo de feed HTTP inseguro, sembrado y sincronización de reglas `.yar` | **3 passed; 0 failed** (`0.06s`) |
-| `npm run build` (`tsc && vite build`) | Compilación estricta TypeScript + bundle Vite | **OK** (`3.59s`) |
-| `npx tauri build --target x86_64-pc-windows-gnu` | Compilación release + empaquetado NSIS `currentUser` + firma Ed25519 + ícono HD Nano Banana | **OK** (`BSCL Antivirus_0.1.0_x64-setup.exe` `11.68 MiB` + `.sig`) |
-| Auditoría real sobre archivos del PC (`bscl-worker.exe`) | Verificación directa sobre binarios y PDFs reales (`Antigravity.exe` 790 módulos ASAR, `bscl music.exe` 250 MB, `Libro-completo-Introduccion-a-la-programacion.pdf`, `Firefox Installer.exe`, `bun.exe`, `node.exe`) | **0 falsos positivos** (`clean` en todos) |
-| Prueba en vivo app instalada (`bscl-antivirus.exe`, 6s ventana visible) | Instalación en `%LOCALAPPDATA%\BSCL Antivirus` (`28,812,800` bytes), presencia de `dist\logo.png`, conteo `cmd`/`conhost` y arranque UI | **`alive=True`, `win=True`, `cmd_delta=0`, `conhost_delta=0`, `bscl_worker=0`, `DIST_LOGO=True`** |
+| `cargo clippy --workspace --all-targets` | Análisis estático Rust completo | **0 errores / 0 warnings** (`11.12s`) |
+| `cargo test --workspace` (`bscl-core`) | EICAR, PDF `/OpenAction`+`/JS`, PDF limpio (`/OpenAction [zoom]`, fuente `/JSAPJA+`, bytes binarios), ZIP infostealer, Electron `app.asar` directo y hermano, Electron ASAR > 256 módulos, Android `.apk` estándar > 256 entradas sin falso Zip-Bomb, anti-Path-Traversal, anti-Zip-Bomb | **10 passed; 0 failed** (`0.35s`) |
+| `cargo test --workspace` (`bscl-antivirus`) | Bóveda AES-256-GCM (aislar, verificar cifrado, restaurar con SHA-256 exacto y exclusión), rechazo de feed HTTP inseguro, sembrado y sincronización de reglas `.yar` | **3 passed; 0 failed** (`0.12s`) |
+| `npm run build` (`tsc && vite build`) | Compilación estricta TypeScript + bundle Vite | **OK** (`5.97s`, JS `288.71 kB`) |
+| `npx tauri build --target x86_64-pc-windows-gnu --bundles nsis` | Compilación release + empaquetado NSIS `currentUser` + firma Ed25519 + sidecar worker release | **OK** (`BSCL Antivirus_0.1.1_x64-setup.exe` `11.79 MiB` + `.sig` `444 bytes`) |
+| Auditoría real sobre archivos del PC (`bscl-worker` release) | Verificación directa sobre falsos positivos previos y PDF real: `gh.exe`, `bscl-music-latest.apk`, `valitas villa y lusmila.pdf` | **`gh.exe`: `clean 0/100` (`signed=True`), `.apk`: `clean 25/100`, `valitas...pdf`: `clean 0/100`** |
+| Prueba en vivo app instalada (`bscl-antivirus.exe` `0.1.1`, `PID 17232`) | Instalación silenciosa (`/S`, `28,937,728` bytes), generación de `bscl_live_pdf_verify.pdf` en `Downloads` durante ejecución en vivo, verificación de regla sincronizada y conteo `cmd`/`conhost` | **Registrado automáticamente en `scan_history` (`clean`, `risk_score=0`), `cmd_delta=-1`, `conhost_delta=0`, `rule SHA256 equal=True`, `quarantine=0`** |
+
+*(Historial `v0.1.0`: en la verificación previa del 2026-11-30 pasaron `sloplint.mjs` con 0 FAIL/REFLEX/WARN, pruebas de navegador Desktop `1440x900` / Mobile `390x844` con 0 desbordamiento horizontal y auditoría sobre `Antigravity.exe`, `bscl music.exe`, `Firefox Installer.exe`, `bun.exe` y `node.exe`).*
 
 ## 2. Verificación Visual en Navegador (UI Rediseñada)
 - **Desktop (`1440x900`):** 0 errores de consola, vista **Escudo** con hero card (*"Tu PC está protegido · 3 de 3 capas activas"*), botones *Analizar mi PC ahora* y *Analizar un archivo*, switches `role="switch"` funcionales (`Vigilante de Descargas`, `Escudo de Procesos`, `Huella SHA-256`), cambio a vista **Analizador** independiente con dropzone y ruta colapsable, y **Ajustes** con *Opciones avanzadas* y gestión de carpetas protegidas (`D:\TestFolder` añadir/quitar).
@@ -34,3 +35,6 @@
 - [x] C10 [Fix] Añadido ícono visible y menú contextual (*Abrir BSCL Antivirus*, *Escaneo rápido*, *Salir completamente*) en `TrayIconBuilder` de `src-tauri/src/lib.rs`, más selector nativo de carpetas y Drag & Drop nativo vía `getCurrentWebview().onDragDropEvent(...)`.
 - [x] C11 [Feature] Rediseño intuitivo siguiendo referencia visual `bscl_antivirus_intuitive_v3`: separación real entre **Escudo** (hero + switches interactivos + 1 CTA principal) y **Analizador** (`ScannerView.tsx`), opciones técnicas colapsables, confirmación de borrado en Cuarentena y manejo visible de errores/estado en los 3 hooks.
 - [x] C12 [Feature] Generación e integración del nuevo logo oficial con Nano Banana (`bscl_logo_master.png` con transparencia en esquinas): regenerada suite multi-resolución Windows en `src-tauri/icons/` (`icon.ico`, `32x32.png`, `128x128.png`, `128x128@2x.png`) + `public/logo.png` para el menú lateral (`Sidebar.tsx`) y favicon (`index.html`).
+- [x] C13 [Feature] Telemetría en vivo del vigilante (`watcher.rs`, `watcher_helpers.rs`, `useScanner.ts`, `App.tsx`): evento `bscl://watcher-activity` con banner superior de análisis en curso/completado, registro en `scan_history` de archivos limpios (con cooldown de 30 s), espera de estabilización para archivos recién generados (`wait_for_file_ready`), notificación en `Create` para formatos de alto interés (`pdf`, `exe`, `apk`, etc.), recarga dinámica de `watched_folders` cada 3 s y barrido inicial de archivos creados en los últimos 5 minutos.
+- [x] C14 [Fix] Eliminados falsos positivos en `gh.exe` (`BSCL_Obfuscated_Powershell_Dropper` limitado a no-PE en `rules/obfuscated_scripts.yar` y excluido para binarios firmados confiables en `crates/bscl-core/src/lib.rs`) y en `bscl-music-latest.apk` (`is_packaged_zip_container` con límite de `4096` entradas y `256 MB` descomprimidos en `crates/bscl-core/src/analyzers/archive.rs` y `lib.rs`).
+- [x] C15 [Fix] Protección anti-autocuarentena de definiciones `.yar`/`.yara` en `src-tauri/src/watcher_helpers.rs` (`is_ignored_dev_path`) y lectura dinámica de versión desde `@tauri-apps/api/app` (`getVersion()`) en `src/services/tauriBridge.ts`.

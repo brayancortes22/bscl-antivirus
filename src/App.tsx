@@ -1,3 +1,4 @@
+import { AlertTriangle, RefreshCw, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { ProcessGuardView } from "./components/ProcessGuardView";
 import { QuarantineVault } from "./components/QuarantineVault";
@@ -41,6 +42,42 @@ export default function App() {
         {!isTauriRuntime() && (
           <div className="panel" style={{ padding: "12px 16px", fontSize: "13px", color: "var(--text-secondary)" }}>
             Vista previa web · En la app de escritorio instalada el motor Rust y el vigilante operan en tiempo real.
+          </div>
+        )}
+
+        {scanner.watcherActivity && (
+          <div
+            className="panel panel-header"
+            aria-live="polite"
+            style={{
+              borderColor:
+                scanner.watcherActivity.status === "critical"
+                  ? "var(--signal-danger)"
+                  : scanner.watcherActivity.status === "suspicious"
+                    ? "var(--signal-warn)"
+                    : scanner.watcherActivity.status === "clean"
+                      ? "var(--signal-safe)"
+                      : "var(--accent-primary)",
+              padding: "12px 18px",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "13.5px" }}>
+              {scanner.watcherActivity.status === "scanning" ? (
+                <RefreshCw size={16} color="var(--accent-primary)" aria-hidden="true" />
+              ) : scanner.watcherActivity.status === "clean" ? (
+                <ShieldCheck size={16} color="var(--signal-safe)" aria-hidden="true" />
+              ) : (
+                <AlertTriangle size={16} color="var(--signal-warn)" aria-hidden="true" />
+              )}
+              <span>
+                {scanner.watcherActivity.status === "scanning"
+                  ? scanner.watcherActivity.summary_human
+                  : `Vigilante en tiempo real: ${scanner.watcherActivity.file_name} · ${scanner.watcherActivity.risk_score ?? 0}/100`}
+              </span>
+            </div>
+            {scanner.watcherActivity.status !== "scanning" && (
+              <button type="button" className="btn" onClick={scanner.dismissWatcherActivity}>Ocultar</button>
+            )}
           </div>
         )}
 
