@@ -89,9 +89,9 @@ fn check_executable_sections_entropy(
         findings.push(ThreatFinding {
             id: "pe.high_entropy".to_string(),
             category: ThreatCategory::PackedExecutable,
-            severity_points: 20,
-            title_human: "Código ejecutable empaquetado o cifrado".to_string(),
-            explanation_human: "Su sección de código ejecutable presenta entropía inusualmente alta, señal usada por empaquetadores para ocultar su comportamiento real.".to_string(),
+            severity_points: 12,
+            title_human: "Código ejecutable empaquetado o comprimido".to_string(),
+            explanation_human: "Su sección de código presenta entropía alta; es habitual en instaladores comprimidos y compilados modernos, y requiere atención solo si se combina con otras señales.".to_string(),
             technical_evidence: format!("Secciones ejecutables con entropía >= {threshold}: {}", high_sections.join(", ")),
         });
     }
@@ -116,9 +116,9 @@ fn check_imports(pe: &PE<'_>, findings: &mut Vec<ThreatFinding>) {
         findings.push(ThreatFinding {
             id: "pe.credential_decrypt".to_string(),
             category: ThreatCategory::SuspiciousImport,
-            severity_points: 20,
+            severity_points: 10,
             title_human: "Importa descifrado de credenciales DPAPI".to_string(),
-            explanation_human: "Declara CryptUnprotectData, usada por gestores legítimos o por infostealers para leer secretos locales.".to_string(),
+            explanation_human: "Declara CryptUnprotectData, usada por navegadores y gestores legítimos o por infostealers para leer secretos locales.".to_string(),
             technical_evidence: "IAT contiene CryptUnprotectData".to_string(),
         });
     }
@@ -141,9 +141,9 @@ fn check_imports(pe: &PE<'_>, findings: &mut Vec<ThreatFinding>) {
         findings.push(ThreatFinding {
             id: "pe.net_and_exec".to_string(),
             category: ThreatCategory::SuspiciousImport,
-            severity_points: 15,
+            severity_points: 5,
             title_human: "Puede descargar archivos y ejecutar comandos".to_string(),
-            explanation_human: "Combina APIs de red con lanzamiento de procesos externos (común en instaladores).".to_string(),
+            explanation_human: "Combina APIs de red con lanzamiento de procesos externos (común en instaladores y herramientas CLI).".to_string(),
             technical_evidence: format!("Red: [{}] + Ejecución: [{}]", net_hits.join(", "), exec_hits.join(", ")),
         });
     }
@@ -162,9 +162,9 @@ fn check_authenticode_presence(pe: &PE<'_>, findings: &mut Vec<ThreatFinding>) {
         findings.push(ThreatFinding {
             id: "pe.unsigned".to_string(),
             category: ThreatCategory::SuspiciousImport,
-            severity_points: 10,
+            severity_points: 5,
             title_human: "Programa sin firma digital verificada por Windows".to_string(),
-            explanation_human: "No cuenta con certificado Authenticode confiable que acredite a su fabricante.".to_string(),
+            explanation_human: "No cuenta con certificado Authenticode ni catálogo confiable; normal en compilaciones propias u open-source.".to_string(),
             technical_evidence: "DataDirectory[CertificateTable].size == 0".to_string(),
         });
     }

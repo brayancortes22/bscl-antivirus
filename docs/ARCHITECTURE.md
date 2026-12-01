@@ -3,9 +3,9 @@
 ## Flujo Unidireccional de Dependencias
 ```text
 Types/DTOs (bscl-core::types)
-   └── Analyzers puros (magic, hash, authenticode, pdf, pe, script, archive, yara_engine, scoring)
+   └── Analyzers puros (magic, hash, authenticode, authenticode_catalog, pdf, pe, script, cmdline, archive, yara_engine, scoring)
          └── Worker Aislado (bscl-worker: subproceso sin privilegios, JSON por stdin/stdout)
-               └── Servicios Tauri (watcher, process_monitor, process_helpers, quarantine, threat_intel, storage)
+               └── Servicios Tauri (watcher, watcher_helpers, process_monitor, process_helpers, quarantine, threat_intel, storage)
                      └── Comandos IPC + System Tray (src-tauri::commands)
                            └── React UI Modular (types -> services -> hooks -> components)
 ```

@@ -50,8 +50,23 @@ pub fn should_skip_executable(exe_path: &Path, name_lower: &str, self_dir: Optio
         || lower.starts_with(r"c:\program files\windowsapps\")
 }
 
+pub fn is_browser_child_worker(sys: &System, proc_info: &Process, exe_path: &Path) -> bool {
+    let same_parent_bin = proc_info
+        .parent()
+        .and_then(|ppid| sys.process(ppid))
+        .and_then(|parent| parent.exe())
+        .is_some_and(|parent_exe| parent_exe == exe_path);
+    if !same_parent_bin {
+        return false;
+    }
+    proc_info.cmd().iter().any(|arg| {
+        let s = arg.to_string_lossy();
+        s.starts_with("--type=") || s == "-contentproc" || s == "-tab"
+    })
+}
+
 pub fn should_auto_stop_shell(findings: &[ThreatFinding], score: u32) -> bool {
-    score >= 75
+    score >= 80
         && findings.iter().any(|f| {
             matches!(
                 f.category,
