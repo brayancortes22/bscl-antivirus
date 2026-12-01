@@ -1,9 +1,10 @@
+use crate::analyzers::authenticode_catalog::verify_catalog_trust;
 use std::path::Path;
 
-/// Verifies whether a Windows binary holds an intact Authenticode signature trusted by Windows CAs.
+/// Verifies whether a Windows binary holds a trusted embedded Authenticode or Security Catalog signature.
 #[cfg(windows)]
 pub fn has_valid_windows_signature(path: &Path) -> bool {
-    win32::verify_embedded_trust(path)
+    win32::verify_embedded_trust(path) || verify_catalog_trust(path)
 }
 
 #[cfg(not(windows))]
