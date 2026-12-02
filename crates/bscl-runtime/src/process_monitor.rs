@@ -1,24 +1,31 @@
 use crate::process_helpers::{
     check_and_record_cooldown, is_browser_child_worker, is_cached_or_excluded, is_self_child,
-    notify_process_alert, parent_proc_name, should_auto_stop_shell, should_skip_executable, ExeCacheEntry,
+    parent_proc_name, should_auto_stop_shell, should_skip_executable, ExeCacheEntry,
 };
-pub use crate::process_helpers::kill_process_by_pid;
 use crate::quarantine::QuarantineVault;
 use crate::storage::Storage;
 use crate::worker_client::scan_isolated;
+use crate::RuntimeSink;
 use bscl_core::analyzers::cmdline::analyze_process_cmdline;
+use bscl_core::protocol::ProcessAlert;
 use bscl_core::types::Verdict;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use sysinfo::{Pid, Process, ProcessesToUpdate, System};
-use tauri::AppHandle;
 
 const WATCHED_SHELLS: &[&str] = &["powershell.exe", "pwsh.exe", "cmd.exe", "wscript.exe", "cscript.exe", "mshta.exe"];
 
-/// Automatically inspects newly launched user processes without scanning self/system baseline on boot.
-pub fn start_process_monitor(app: AppHandle, storage: Arc<Storage>, vault: Arc<QuarantineVault>, rules_dir: PathBuf) {
+/// Inspects newly launched user processes and hidden shell commands without scanning boot baseline.
+pub fn start_process_monitor(
+    sink: Arc<dyn RuntimeSink>,
+    storage: Arc<Storage>,
+    vault: Arc<QuarantineVault>,
+    rules_dir: PathBuf,
+    stop: Arc<AtomicBool>,
+) {
     std::thread::spawn(move || {
         let mut sys = System::new();
         let self_pid = std::process::id();
@@ -29,18 +36,22 @@ pub fn start_process_monitor(app: AppHandle, storage: Arc<Storage>, vault: Arc<Q
         let mut exe_cache: HashMap<PathBuf, ExeCacheEntry> = HashMap::new();
         let mut alert_cooldowns: HashMap<String, Instant> = HashMap::new();
 
-        loop {
+        while !stop.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_secs(2));
-            if !storage.load_settings().process_guard_enabled { continue; }
+            if stop.load(Ordering::Relaxed) || !storage.load_settings().process_guard_enabled {
+                continue;
+            }
             sys.refresh_processes(ProcessesToUpdate::All, true);
 
             for (pid, proc_info) in sys.processes() {
                 let pid_u32 = pid.as_u32();
-                if pid_u32 == self_pid || !seen_pids.insert(pid_u32) || is_self_child(proc_info, self_pid) { continue; }
+                if pid_u32 == self_pid || !seen_pids.insert(pid_u32) || is_self_child(proc_info, self_pid) {
+                    continue;
+                }
 
                 let name_lower = proc_info.name().to_string_lossy().to_lowercase();
                 if WATCHED_SHELLS.contains(&name_lower.as_str()) {
-                    inspect_shell_cmdline(&app, &sys, &mut alert_cooldowns, pid_u32, proc_info, &name_lower);
+                    inspect_shell_cmdline(&*sink, &sys, &mut alert_cooldowns, pid_u32, proc_info, &name_lower);
                     continue;
                 }
 
@@ -50,7 +61,18 @@ pub fn start_process_monitor(app: AppHandle, storage: Arc<Storage>, vault: Arc<Q
                     {
                         continue;
                     }
-                    inspect_new_process_binary(&app, &storage, &vault, &rules_dir, &sys, &mut exe_cache, &mut alert_cooldowns, pid_u32, proc_info, exe_path);
+                    inspect_new_process_binary(
+                        &*sink,
+                        &storage,
+                        &vault,
+                        &rules_dir,
+                        &sys,
+                        &mut exe_cache,
+                        &mut alert_cooldowns,
+                        pid_u32,
+                        proc_info,
+                        exe_path,
+                    );
                 }
             }
             if seen_pids.len() > 4000 {
@@ -61,19 +83,14 @@ pub fn start_process_monitor(app: AppHandle, storage: Arc<Storage>, vault: Arc<Q
 }
 
 fn inspect_shell_cmdline(
-    app: &AppHandle,
+    sink: &dyn RuntimeSink,
     sys: &System,
     alert_cooldowns: &mut HashMap<String, Instant>,
     pid_u32: u32,
     proc_info: &Process,
     name: &str,
 ) {
-    let cmd_joined = proc_info
-        .cmd()
-        .iter()
-        .map(|c| c.to_string_lossy())
-        .collect::<Vec<_>>()
-        .join(" ");
+    let cmd_joined = proc_info.cmd().iter().map(|c| c.to_string_lossy()).collect::<Vec<_>>().join(" ");
     if cmd_joined.trim().is_empty() {
         return;
     }
@@ -90,15 +107,8 @@ fn inspect_shell_cmdline(
         return;
     }
 
-    let auto_stopped = if should_auto_stop_shell(&findings, score) {
-        proc_info.kill()
-    } else {
-        false
-    };
-    let reason = findings
-        .first()
-        .map(|f| f.explanation_human.as_str())
-        .unwrap_or("Script sospechoso detectado en ejecución.");
+    let auto_stopped = if should_auto_stop_shell(&findings, score) { proc_info.kill() } else { false };
+    let reason = findings.first().map(|f| f.explanation_human.as_str()).unwrap_or("Script sospechoso en ejecución.");
     let summary = format!("El programa '{parent_name}' ejecutó '{name}' (PID {pid_u32}): {reason}");
     let pre_action_detail = if auto_stopped {
         "Detenido automáticamente por script malicioso confirmado antes de ejecutarse."
@@ -107,23 +117,23 @@ fn inspect_shell_cmdline(
     }
     .to_string();
 
-    notify_process_alert(
-        app,
-        pid_u32,
-        proc_info,
-        &parent_name,
-        &cmd_joined,
-        score.min(100),
-        summary,
+    sink.emit_process(ProcessAlert {
+        pid: pid_u32,
+        process_name: proc_info.name().to_string_lossy().to_string(),
+        parent_name,
+        command_line: cmd_joined.chars().take(240).collect(),
+        risk_score: score.min(100),
+        summary_human: summary,
+        detected_at: chrono::Utc::now().to_rfc3339(),
         auto_stopped,
         pre_action_detail,
-        None,
-    );
+        sha256: None,
+    });
 }
 
 #[allow(clippy::too_many_arguments)]
 fn inspect_new_process_binary(
-    app: &AppHandle,
+    sink: &dyn RuntimeSink,
     storage: &Storage,
     vault: &QuarantineVault,
     rules_dir: &Path,
@@ -144,7 +154,6 @@ fn inspect_new_process_binary(
     if storage.is_excluded(&report.sha256) || report.verdict == Verdict::Clean {
         return;
     }
-
     if !check_and_record_cooldown(alert_cooldowns, &format!("exe:{}", report.sha256)) {
         return;
     }
@@ -166,16 +175,16 @@ fn inspect_new_process_binary(
     }
     .to_string();
 
-    notify_process_alert(
-        app,
-        pid_u32,
-        proc_info,
-        &parent_name,
-        &exe_path.display().to_string(),
-        report.risk_score,
-        report.summary_human,
+    sink.emit_process(ProcessAlert {
+        pid: pid_u32,
+        process_name: proc_info.name().to_string_lossy().to_string(),
+        parent_name,
+        command_line: exe_path.display().to_string(),
+        risk_score: report.risk_score,
+        summary_human: report.summary_human,
+        detected_at: chrono::Utc::now().to_rfc3339(),
         auto_stopped,
         pre_action_detail,
-        Some(report.sha256),
-    );
+        sha256: Some(report.sha256),
+    });
 }

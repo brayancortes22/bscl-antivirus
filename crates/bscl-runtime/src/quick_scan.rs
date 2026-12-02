@@ -1,19 +1,11 @@
 use crate::quarantine::QuarantineVault;
 use crate::storage::Storage;
+use crate::watcher_helpers::is_ignored_dev_path;
 use crate::worker_client::scan_isolated;
-use bscl_core::types::{ScanReport, Verdict};
-use serde::Serialize;
+use bscl_core::protocol::QuickScanSummary;
+use bscl_core::types::Verdict;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-#[derive(Debug, Clone, Serialize)]
-pub struct QuickScanSummary {
-    pub scanned_files: usize,
-    pub clean_count: usize,
-    pub suspicious_reports: Vec<ScanReport>,
-    pub quarantined_count: usize,
-    pub duration_ms: u64,
-}
 
 const MAX_QUICK_SCAN_FILES: usize = 350;
 const MAX_FILES_PER_FOLDER: usize = 120;
@@ -21,15 +13,13 @@ const MAX_FILES_PER_FOLDER: usize = 120;
 /// Sweeps configured watched folders and Windows Startup folders automatically.
 pub fn run_quick_sweep(storage: &Storage, vault: &QuarantineVault, rules_dir: &Path) -> QuickScanSummary {
     let start = std::time::Instant::now();
-    let mut folders: Vec<PathBuf> = storage
-        .load_settings()
-        .watched_folders
-        .into_iter()
-        .map(PathBuf::from)
-        .collect();
+    let mut folders: Vec<PathBuf> = storage.load_settings().watched_folders.into_iter().map(PathBuf::from).collect();
 
     if let Some(roaming) = dirs::data_dir() {
         folders.push(roaming.join(r"Microsoft\Windows\Start Menu\Programs\Startup"));
+    }
+    if let Some(prog_data) = std::env::var_os("ProgramData").map(PathBuf::from) {
+        folders.push(prog_data.join(r"Microsoft\Windows\Start Menu\Programs\Startup"));
     }
 
     let mut targets = Vec::new();
@@ -56,9 +46,7 @@ pub fn run_quick_sweep(storage: &Storage, vault: &QuarantineVault, rules_dir: &P
             continue;
         }
         let _ = storage.record_scan(&report);
-        if report.has_confirmed_malware_signal()
-            && vault.isolate_file(storage, &file, &report.summary_human).is_ok()
-        {
+        if report.has_confirmed_malware_signal() && vault.isolate_file(storage, &file, &report.summary_human).is_ok() {
             quarantined_count += 1;
         } else {
             suspicious_reports.push(report);
@@ -81,18 +69,16 @@ fn collect_files_bounded(dir: &Path, depth: usize, max_depth: usize, cap: usize,
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
+        if is_ignored_dev_path(&path) {
+            continue;
+        }
         if path.is_file() {
             out.push(path);
-        } else if path.is_dir() && depth < max_depth && !is_ignored_dev_dir(&path) {
+        } else if path.is_dir() && depth < max_depth {
             collect_files_bounded(&path, depth + 1, max_depth, cap, out);
         }
         if out.len() >= cap {
             break;
         }
     }
-}
-
-fn is_ignored_dev_dir(path: &Path) -> bool {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    matches!(name, ".git" | "node_modules" | "target" | ".venv" | "__pycache__")
 }

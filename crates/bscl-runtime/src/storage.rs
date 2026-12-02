@@ -1,29 +1,58 @@
-use crate::storage_models::{AppSettings, QuarantineRecord, ScanHistoryItem, SCHEMA_SQL};
+use bscl_core::protocol::{AppSettings, QuarantineRecord, ScanHistoryItem};
 use bscl_core::types::{ScanReport, Verdict};
 use rusqlite::{params, Connection};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
+
+const SCHEMA_SQL: &str = "
+    CREATE TABLE IF NOT EXISTS scan_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_name TEXT NOT NULL,
+        target_path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        verdict TEXT NOT NULL,
+        risk_score INTEGER NOT NULL,
+        summary_human TEXT NOT NULL,
+        scanned_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS quarantine (
+        id TEXT PRIMARY KEY,
+        original_path TEXT NOT NULL,
+        file_name TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        vault_file TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        quarantined_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS exclusions (
+        sha256 TEXT PRIMARY KEY,
+        note TEXT NOT NULL,
+        added_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    );
+";
 
 pub struct Storage {
     conn: Mutex<Connection>,
+    system_mode: bool,
 }
 
 impl Storage {
-    /// Opens SQLite database under app data directory and creates tables if absent.
     pub fn open(db_path: &Path) -> Result<Self, String> {
+        Self::open_with_mode(db_path, false)
+    }
+
+    pub fn open_with_mode(db_path: &Path, system_mode: bool) -> Result<Self, String> {
         if let Some(parent) = db_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("Error creando carpeta DB: {e}"))?;
         }
         let conn = Connection::open(db_path).map_err(|e| format!("Error abriendo SQLite: {e}"))?;
         conn.execute_batch(SCHEMA_SQL)
             .map_err(|e| format!("Error inicializando esquema SQLite: {e}"))?;
-        Ok(Self { conn: Mutex::new(conn) })
-    }
-
-    pub fn data_dir() -> PathBuf {
-        dirs::data_local_dir()
-            .unwrap_or_else(std::env::temp_dir)
-            .join("BSCLAntivirus")
+        Ok(Self { conn: Mutex::new(conn), system_mode })
     }
 
     pub fn record_scan(&self, report: &ScanReport) -> Result<(), String> {
@@ -132,15 +161,21 @@ impl Storage {
     }
 
     pub fn load_settings(&self) -> AppSettings {
-        let Ok(conn) = self.conn.lock() else { return AppSettings::default() };
-        let res: Result<String, _> = conn.query_row(
-            "SELECT value FROM settings WHERE key = 'app_settings'",
-            [],
-            |r| r.get(0),
-        );
-        res.ok()
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+        let fallback = || AppSettings {
+            watched_folders: crate::default_watched_folders(self.system_mode),
+            ..AppSettings::default()
+        };
+        let Ok(conn) = self.conn.lock() else { return fallback() };
+        let res: Result<String, _> = conn.query_row("SELECT value FROM settings WHERE key = 'app_settings'", [], |r| r.get(0));
+        match res.ok().and_then(|json| serde_json::from_str::<AppSettings>(&json).ok()) {
+            Some(mut s) => {
+                if s.watched_folders.is_empty() {
+                    s.watched_folders = crate::default_watched_folders(self.system_mode);
+                }
+                s
+            }
+            None => fallback(),
+        }
     }
 
     pub fn save_settings(&self, settings: &AppSettings) -> Result<(), String> {

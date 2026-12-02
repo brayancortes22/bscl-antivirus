@@ -2,12 +2,13 @@
 
 ## Flujo Unidireccional de Dependencias
 ```text
-Types/DTOs (bscl-core::types)
-   └── Analyzers puros (magic, hash, authenticode, authenticode_catalog, pdf, pe, script, cmdline, archive, yara_engine, scoring)
-         └── Worker Aislado (bscl-worker: subproceso sin privilegios, JSON por stdin/stdout)
-               └── Servicios Tauri (watcher, watcher_helpers, process_monitor, process_helpers, quarantine, threat_intel, storage)
-                     └── Comandos IPC + System Tray (src-tauri::commands)
-                           └── React UI Modular (types -> services -> hooks -> components)
+Types/DTOs/Protocol (`bscl-core::{types, protocol, defender}`)
+   └── Analyzers puros (`magic`, `hash`, `authenticode`, `authenticode_catalog`, `pdf`, `pe`, `script`, `cmdline`, `archive`, `yara_engine`, `scoring`, `defender`)
+         └── Worker Aislado (`bscl-worker`: subproceso sin privilegios, JSON por stdin/stdout) + Motor Windows Defender (`MpCmdRun.exe -DisableRemediation`)
+               └── Runtime Compartido (`bscl-runtime`: `engine_host`, `watcher`, `watcher_helpers`, `process_monitor`, `process_helpers`, `quarantine`, `threat_intel`, `storage`, `worker_client`)
+                     └── Servicio Windows `NT AUTHORITY\SYSTEM` (`bscl-service`: SCM + Watchdog + Named Pipe `\\.\pipe\BSCLAntivirusSvc` con `FILE_FLAG_FIRST_PIPE_INSTANCE` y DACL local)
+                           └── App UI Sesión de Usuario (`src-tauri`: `service_client`, comandos IPC con fallback local, System Tray y Windows Toasts)
+                                 └── React UI Modular (`types` -> `services` -> `hooks` -> `components`)
 ```
 
 ## Límites de Seguridad (Trust Boundaries)

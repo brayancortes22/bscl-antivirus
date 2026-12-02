@@ -2,12 +2,14 @@
 resolver = "2"
 members = [
     "crates/bscl-core",
+    "crates/bscl-runtime",
+    "crates/bscl-service",
     "crates/bscl-worker",
     "src-tauri",
 ]
 
 [workspace.package]
-version = "0.1.2"
+version = "0.2.0"
 edition = "2021"
 
 [profile.release]

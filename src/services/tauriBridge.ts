@@ -7,6 +7,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
 import type {
   AppSettings,
+  DaemonStatus,
   FullScanOutcome,
   ProcessAlert,
   QuarantineRecord,
@@ -174,6 +175,25 @@ export async function subscribeProcessAlerts(
 ): Promise<UnlistenFn> {
   if (!isTauriRuntime()) return () => {};
   return listen<ProcessAlert>("bscl://process-alert", (event) => handler(event.payload));
+}
+
+export async function getDaemonStatus(): Promise<DaemonStatus> {
+  if (!isTauriRuntime()) {
+    return {
+      service_connected: false,
+      running_as_system: false,
+      service_pid: 0,
+      uptime_secs: 0,
+      defender: {
+        available: false,
+        service_running: false,
+        realtime_enabled: false,
+        signature_version: null,
+        summary_human: "Vista previa web · En escritorio conecta al servicio SYSTEM y Windows Defender",
+      },
+    };
+  }
+  return invoke<DaemonStatus>("get_daemon_status");
 }
 
 export async function subscribeTrayQuickScan(handler: () => void): Promise<UnlistenFn> {

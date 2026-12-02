@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   excludeSha256,
+  getDaemonStatus,
   getSettings,
   stopSuspiciousProcess,
   subscribeProcessAlerts,
   updateSettings,
 } from "../services/tauriBridge";
-import type { AppSettings, ProcessAlert } from "../types/antivirus";
+import type { AppSettings, DaemonStatus, ProcessAlert } from "../types/antivirus";
 
 export function useProcessGuard() {
   const [alerts, setAlerts] = useState<ProcessAlert[]>([]);
+  const [daemonStatus, setDaemonStatus] = useState<DaemonStatus | null>(null);
   const [guardMessage, setGuardMessage] = useState<string | null>(null);
   const [guardIsError, setGuardIsError] = useState(false);
   const [settings, setSettings] = useState<AppSettings>({
@@ -28,6 +30,7 @@ export function useProcessGuard() {
         setGuardIsError(true);
         setGuardMessage(err instanceof Error ? err.message : String(err));
       });
+    void getDaemonStatus().then(setDaemonStatus).catch(() => {});
 
     let unlisten: (() => void) | undefined;
     void subscribeProcessAlerts((alert) => {
@@ -84,6 +87,7 @@ export function useProcessGuard() {
 
   return {
     alerts,
+    daemonStatus,
     settings,
     guardMessage,
     guardIsError,
