@@ -1,33 +1,47 @@
 mod autostart;
 mod commands;
-mod process_helpers;
-mod process_monitor;
-pub mod quarantine;
-mod quick_scan;
-pub mod rules_updater;
-pub mod storage;
-pub mod storage_models;
-mod threat_intel;
-mod watcher;
-mod watcher_helpers;
-mod worker_client;
+mod service_client;
 
+use bscl_core::protocol::{PipeEventPayload, PipeRequest, ProcessAlert, WatcherActivityEvent, WatcherThreatEvent};
+use bscl_runtime::engine_host::EngineHost;
+use bscl_runtime::{resolve_data_dir, RuntimeSink};
 use commands::AppState;
-use quarantine::QuarantineVault;
+use service_client::{dispatch_pipe_event, send_pipe_request, start_event_bridge};
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
-use storage::Storage;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+
+struct TauriFallbackSink {
+    app: AppHandle,
+    cooldowns: Mutex<HashMap<String, std::time::Instant>>,
+}
+
+impl RuntimeSink for TauriFallbackSink {
+    fn emit_activity(&self, event: WatcherActivityEvent) {
+        if let Ok(mut guard) = self.cooldowns.lock() {
+            dispatch_pipe_event(&self.app, &mut guard, PipeEventPayload::WatcherActivity(event));
+        }
+    }
+
+    fn emit_threat(&self, event: WatcherThreatEvent) {
+        if let Ok(mut guard) = self.cooldowns.lock() {
+            dispatch_pipe_event(&self.app, &mut guard, PipeEventPayload::ThreatAlert(event));
+        }
+    }
+
+    fn emit_process(&self, alert: ProcessAlert) {
+        if let Ok(mut guard) = self.cooldowns.lock() {
+            dispatch_pipe_event(&self.app, &mut guard, PipeEventPayload::ProcessAlert(alert));
+        }
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let data_dir = Storage::data_dir();
-    let storage = Arc::new(Storage::open(&data_dir.join("bscl.db")).expect("open sqlite db"));
-    let vault = Arc::new(QuarantineVault::new(&data_dir).expect("init quarantine vault"));
-    let active_rules_dir = data_dir.join("rules");
-
     let start_minimized = std::env::args().any(|a| a == "--minimized");
 
     tauri::Builder::default()
@@ -37,14 +51,10 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let bundled_rules = resolve_bundled_rules_dir(app);
-            rules_updater::seed_default_rules(&bundled_rules, &active_rules_dir);
-
-            let state = AppState {
-                storage: Arc::clone(&storage),
-                vault: Arc::clone(&vault),
-                rules_dir: active_rules_dir.clone(),
-            };
-            app.manage(state);
+            let local_host = Arc::new(
+                EngineHost::open(resolve_data_dir(false), &bundled_rules, false).expect("init local engine"),
+            );
+            app.manage(AppState { local_host: Arc::clone(&local_host) });
 
             if start_minimized {
                 if let Some(win) = app.get_webview_window("main") {
@@ -52,52 +62,22 @@ pub fn run() {
                 }
             }
 
-            watcher::start_folder_watcher(
-                app.handle().clone(),
-                Arc::clone(&storage),
-                Arc::clone(&vault),
-                active_rules_dir.clone(),
-            );
-            process_monitor::start_process_monitor(
-                app.handle().clone(),
-                Arc::clone(&storage),
-                Arc::clone(&vault),
-                active_rules_dir.clone(),
-            );
-
-            let show_item = MenuItem::with_id(app, "tray_show", "Abrir BSCL Antivirus", true, None::<&str>)?;
-            let quick_item = MenuItem::with_id(app, "tray_quick_scan", "Escaneo rápido", true, None::<&str>)?;
-            let quit_item = MenuItem::with_id(app, "tray_quit", "Salir completamente", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_item, &quick_item, &quit_item])?;
-
-            let mut tray_builder = TrayIconBuilder::new()
-                .menu(&tray_menu)
-                .show_menu_on_left_click(false)
-                .tooltip("BSCL Antivirus — Protección Automática Activa")
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "tray_show" => show_main_window(app),
-                    "tray_quick_scan" => {
-                        show_main_window(app);
-                        let _ = app.emit("bscl://tray-quick-scan", ());
+            if send_pipe_request(&PipeRequest::GetStatus).is_ok() {
+                if let Ok(bscl_core::protocol::PipeResponse::Settings(cfg)) = send_pipe_request(&PipeRequest::GetSettings) {
+                    if cfg.auto_start_enabled {
+                        let _ = autostart::apply_windows_autostart(true);
                     }
-                    "tray_quit" => app.exit(0),
-                    _ => {}
-                })
-                .on_tray_icon_event(|tray, event| {
-                    if let TrayIconEvent::Click {
-                        button: MouseButton::Left,
-                        button_state: MouseButtonState::Up,
-                        ..
-                    } = event
-                    {
-                        show_main_window(tray.app_handle());
-                    }
+                }
+                start_event_bridge(app.handle().clone());
+            } else {
+                let sink = Arc::new(TauriFallbackSink {
+                    app: app.handle().clone(),
+                    cooldowns: Mutex::new(HashMap::new()),
                 });
-            if let Some(icon) = app.default_window_icon() {
-                tray_builder = tray_builder.icon(icon.clone());
+                local_host.start_monitors(sink, Arc::new(AtomicBool::new(false)));
             }
-            let _tray = tray_builder.build(app)?;
 
+            setup_tray(app)?;
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -107,6 +87,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::get_daemon_status,
             commands::scan_path,
             commands::run_quick_scan,
             commands::quarantine_file,
@@ -124,13 +105,40 @@ pub fn run() {
         .expect("error while running BSCL Antivirus");
 }
 
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "tray_show", "Abrir BSCL Antivirus", true, None::<&str>)?;
+    let quick_item = MenuItem::with_id(app, "tray_quick_scan", "Escaneo rápido", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "tray_quit", "Salir de la ventana", true, None::<&str>)?;
+    let tray_menu = Menu::with_items(app, &[&show_item, &quick_item, &quit_item])?;
+
+    let mut tray_builder = TrayIconBuilder::new()
+        .menu(&tray_menu)
+        .show_menu_on_left_click(false)
+        .tooltip("BSCL Antivirus — Escudo Activo")
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "tray_show" => show_main_window(app),
+            "tray_quick_scan" => {
+                show_main_window(app);
+                let _ = app.emit("bscl://tray-quick-scan", ());
+            }
+            "tray_quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                show_main_window(tray.app_handle());
+            }
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray_builder = tray_builder.icon(icon.clone());
+    }
+    let _tray = tray_builder.build(app)?;
+    Ok(())
+}
+
 fn resolve_bundled_rules_dir(app: &tauri::App) -> PathBuf {
     if let Ok(res_dir) = app.path().resource_dir() {
-        for candidate in [
-            res_dir.join("_up_").join("rules"),
-            res_dir.join("rules"),
-            res_dir.clone(),
-        ] {
+        for candidate in [res_dir.join("_up_").join("rules"), res_dir.join("rules"), res_dir.clone()] {
             if candidate.is_dir() {
                 return candidate;
             }

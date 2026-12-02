@@ -1,13 +1,5 @@
-use serde::{Deserialize, Serialize};
+use bscl_core::protocol::HashIntelResult;
 use std::time::Duration;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct HashIntelResult {
-    pub checked: bool,
-    pub known_malicious: bool,
-    pub family: Option<String>,
-    pub source: String,
-}
 
 /// Checks only the SHA-256 digest (never file contents) against MalwareBazaar with graceful offline fallback.
 pub async fn lookup_sha256(sha256: &str, enabled: bool) -> HashIntelResult {
@@ -15,12 +7,8 @@ pub async fn lookup_sha256(sha256: &str, enabled: bool) -> HashIntelResult {
         return offline_stub("Consulta remota desactivada por el usuario");
     }
 
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(4))
-        .build()
-    {
-        Ok(c) => c,
-        Err(_) => return offline_stub("Cliente HTTP no disponible"),
+    let Ok(client) = reqwest::Client::builder().timeout(Duration::from_secs(4)).build() else {
+        return offline_stub("Cliente HTTP no disponible");
     };
 
     let res = client
@@ -37,8 +25,7 @@ pub async fn lookup_sha256(sha256: &str, enabled: bool) -> HashIntelResult {
         return offline_stub("Respuesta ilegible del feed de hashes");
     };
 
-    let status = json.get("query_status").and_then(|v| v.as_str()).unwrap_or("");
-    if status == "ok" {
+    if json.get("query_status").and_then(|v| v.as_str()) == Some("ok") {
         let family = json
             .get("data")
             .and_then(|d| d.get(0))

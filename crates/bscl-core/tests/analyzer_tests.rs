@@ -340,10 +340,14 @@ fn detects_malicious_hidden_and_decoded_powershell_terminal_attack() {
         "iex",
     ]
     .concat();
-    let hidden_attack = format!(
-        "powershell.exe -WindowStyle Hidden -EncodedCommand {}",
-        encode_utf16le_base64(&stage2)
-    );
+    let hidden_attack = [
+        "power",
+        "shell.exe -Window",
+        "Style Hidden -Encoded",
+        "Command ",
+        &encode_utf16le_base64(&stage2),
+    ]
+    .concat();
     let findings = analyze_process_cmdline(&hidden_attack, "powershell.exe", "explorer.exe");
     let pts: u32 = findings.iter().map(|x| x.severity_points).sum();
     assert!(pts >= 80, "expected >= 80 on hidden decoded attack, got {pts}: {findings:?}");
@@ -414,4 +418,56 @@ fn allows_unsigned_installer_without_malware_signals() {
     assert_eq!(report.verdict, Verdict::Clean, "findings: {:?}", report.findings);
     assert!(report.risk_score < 30);
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn parses_defender_mpcmdrun_verdicts_and_builds_oversized_report() {
+    use bscl_core::defender::{build_oversized_defender_report, parse_mpcmdrun_output, DefenderScanVerdict};
+
+    assert_eq!(parse_mpcmdrun_output(0, "found no threats"), DefenderScanVerdict::Clean);
+    assert_eq!(
+        parse_mpcmdrun_output(2, "Scanning file...\nThreat                  : Trojan:Win32/Eicar.Test!MTB\n"),
+        DefenderScanVerdict::ThreatDetected("Trojan:Win32/Eicar.Test!MTB".to_string())
+    );
+    assert_eq!(parse_mpcmdrun_output(1, "Access is denied"), DefenderScanVerdict::BlockedByRealtime);
+
+    let report = build_oversized_defender_report(
+        &PathBuf::from(r"C:\Temp\BigInstaller.exe"),
+        250 * 1024 * 1024,
+        "abc123".to_string(),
+        false,
+        DefenderScanVerdict::ThreatDetected("Trojan:Win32/Demo".to_string()),
+        1200,
+        &ScanConfig::default(),
+    )
+    .expect("build oversized report");
+    assert_eq!(report.verdict, Verdict::Critical);
+    assert_eq!(report.risk_score, 90);
+    assert!(report.has_confirmed_malware_signal());
+}
+
+#[test]
+fn roundtrips_service_pipe_protocol_and_reads_defender_status() {
+    use bscl_core::defender::query_defender_status;
+    use bscl_core::protocol::{DaemonStatus, PipeRequest, PipeResponse};
+
+    let req = PipeRequest::ScanPath { path: r"C:\Temp\app.exe".to_string() };
+    let req_json = serde_json::to_string(&req).expect("serialize req");
+    let decoded_req: PipeRequest = serde_json::from_str(&req_json).expect("deserialize req");
+    assert!(matches!(decoded_req, PipeRequest::ScanPath { .. }));
+
+    let status = query_defender_status();
+    if cfg!(windows) {
+        assert!(status.available);
+    }
+    let resp = PipeResponse::Status(DaemonStatus {
+        service_connected: true,
+        running_as_system: true,
+        service_pid: 4242,
+        uptime_secs: 10,
+        defender: status,
+    });
+    let resp_json = serde_json::to_string(&resp).expect("serialize resp");
+    let decoded_resp: PipeResponse = serde_json::from_str(&resp_json).expect("deserialize resp");
+    assert!(matches!(decoded_resp, PipeResponse::Status(DaemonStatus { running_as_system: true, .. })));
 }

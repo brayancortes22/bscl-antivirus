@@ -1,8 +1,8 @@
 use crate::storage::Storage;
-use crate::storage_models::QuarantineRecord;
 use aes_gcm::aead::{Aead, KeyInit, OsRng};
 use aes_gcm::{Aes256Gcm, Nonce};
 use bscl_core::hash::{sha256_bytes, sha256_file};
+use bscl_core::protocol::QuarantineRecord;
 use rand::RngCore;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -57,11 +57,7 @@ impl QuarantineVault {
             return Err(format!("No se pudo retirar el archivo original: {err}"));
         }
 
-        let file_name = target
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown")
-            .to_string();
+        let file_name = target.file_name().and_then(|n| n.to_str()).unwrap_or("unknown").to_string();
         let record = QuarantineRecord {
             id,
             original_path: target.display().to_string(),
@@ -91,8 +87,7 @@ impl QuarantineVault {
             .decrypt(Nonce::from_slice(nonce_bytes), ciphertext)
             .map_err(|_| "Fallo al descifrar archivo de cuarentena".to_string())?;
 
-        let restored_sha = sha256_bytes(&plaintext);
-        if restored_sha != rec.sha256 {
+        if sha256_bytes(&plaintext) != rec.sha256 {
             return Err("Fallo de integridad SHA-256 al restaurar archivo".to_string());
         }
 

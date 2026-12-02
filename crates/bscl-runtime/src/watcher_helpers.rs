@@ -1,18 +1,8 @@
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
-use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
-
-#[derive(Debug, Clone, Serialize)]
-pub struct WatcherActivityEvent {
-    pub status: String,
-    pub file_name: String,
-    pub target_path: String,
-    pub risk_score: Option<u32>,
-    pub summary_human: String,
-}
 
 pub fn sync_watched_folders(
     watcher: &mut RecommendedWatcher,

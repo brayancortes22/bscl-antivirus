@@ -48,6 +48,7 @@ export function ThreatDecisionCard({
               {report.file_name}
               {report.detected_kind === "pe_executable" &&
                 (report.is_signed_trusted ? " · Firma digital verificada" : " · Sin firma digital verificada")}
+              {report.findings.some((f) => f.id.startsWith("defender.")) && " · Alerta Windows Defender"}
             </div>
           </div>
         </div>

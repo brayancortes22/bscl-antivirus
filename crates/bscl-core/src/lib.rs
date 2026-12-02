@@ -1,6 +1,8 @@
 pub mod analyzers;
+pub mod defender;
 pub mod hash;
 pub mod magic;
+pub mod protocol;
 pub mod scoring;
 pub mod types;
 pub mod yara_engine;
