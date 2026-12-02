@@ -117,6 +117,7 @@ export default function App() {
         {section === "shield" && (
           <ShieldOverview
             settings={guard.settings}
+            daemonStatus={guard.daemonStatus}
             scanning={scanner.scanning}
             pendingCount={scanner.pendingCount}
             onQuickScan={() => void scanner.runQuickScan()}

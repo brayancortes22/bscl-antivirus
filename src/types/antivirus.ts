@@ -118,4 +118,20 @@ export interface WatcherActivityEvent {
   summary_human: string;
 }
 
+export interface DefenderStatus {
+  available: boolean;
+  service_running: boolean;
+  realtime_enabled: boolean;
+  signature_version: string | null;
+  summary_human: string;
+}
+
+export interface DaemonStatus {
+  service_connected: boolean;
+  running_as_system: boolean;
+  service_pid: number;
+  uptime_secs: number;
+  defender: DefenderStatus;
+}
+
 export type NavSection = "shield" | "scanner" | "processes" | "quarantine" | "settings";

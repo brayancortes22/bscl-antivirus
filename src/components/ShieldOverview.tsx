@@ -1,8 +1,9 @@
 import { Activity, Cloud, FolderCheck, Search, ShieldAlert, ShieldCheck } from "lucide-react";
-import type { AppSettings, ScanHistoryItem } from "../types/antivirus";
+import type { AppSettings, DaemonStatus, ScanHistoryItem } from "../types/antivirus";
 
 interface ShieldOverviewProps {
   settings: AppSettings;
+  daemonStatus: DaemonStatus | null;
   scanning: boolean;
   pendingCount: number;
   onQuickScan: () => void;
@@ -14,6 +15,7 @@ interface ShieldOverviewProps {
 
 export function ShieldOverview({
   settings,
+  daemonStatus,
   scanning,
   pendingCount,
   onQuickScan,
@@ -51,6 +53,18 @@ export function ShieldOverview({
                 ? "Protección en tiempo real activa sobre tus descargas, escritorio y programas nuevos."
                 : "Activa el Vigilante de Descargas para analizar automáticamente todo lo que llegue a tu PC."}
             </p>
+            {daemonStatus && (
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "8px" }}>
+                <span className={`pill ${daemonStatus.running_as_system ? "pill-safe" : "pill-warn"}`}>
+                  {daemonStatus.running_as_system
+                    ? `Servicio SYSTEM Protegido (PID ${daemonStatus.service_pid})`
+                    : "Modo sesión local (sin servicio SYSTEM)"}
+                </span>
+                <span className={`pill ${daemonStatus.defender.realtime_enabled ? "pill-safe" : "pill-warn"}`}>
+                  {daemonStatus.defender.summary_human}
+                </span>
+              </div>
+            )}
           </div>
         </div>
 

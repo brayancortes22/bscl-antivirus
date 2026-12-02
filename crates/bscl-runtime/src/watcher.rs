@@ -1,38 +1,32 @@
 use crate::quarantine::QuarantineVault;
 use crate::storage::Storage;
 use crate::watcher_helpers::{
-    allow_with_cooldown, collect_recent_boot_files, is_high_interest_user_file, is_ignored_dev_path,
-    is_temporary_download, sync_watched_folders, wait_for_file_ready, WatcherActivityEvent,
+    allow_with_cooldown, collect_recent_boot_files, is_ignored_dev_path, is_temporary_download,
+    sync_watched_folders, wait_for_file_ready,
 };
-use crate::worker_client::scan_isolated;
+use crate::worker_client::{is_executable_or_script, scan_isolated, scan_with_dual_engine};
+use crate::RuntimeSink;
+use bscl_core::protocol::{WatcherActivityEvent, WatcherThreatEvent};
 use bscl_core::types::Verdict;
 use notify::{Event, EventKind, RecommendedWatcher, Watcher};
-use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
-use tauri_plugin_notification::NotificationExt;
-
-#[derive(Debug, Clone, Serialize)]
-pub struct WatcherThreatEvent {
-    pub report: bscl_core::types::ScanReport,
-    pub quarantined: bool,
-    pub quarantine_id: Option<String>,
-}
 
 const RESCAN_COOLDOWN_SECS: u64 = 4;
-const NOTIFY_COOLDOWN_SECS: u64 = 600;
 const RECORD_COOLDOWN_SECS: u64 = 30;
 
-/// Starts an automatic recursive folder watcher with live scan UI telemetry and dynamic folder reload.
+/// Starts a cooperative recursive folder watcher emitting activity/threat events to `RuntimeSink`.
 pub fn start_folder_watcher(
-    app: AppHandle,
+    sink: Arc<dyn RuntimeSink>,
     storage: Arc<Storage>,
     vault: Arc<QuarantineVault>,
     rules_dir: PathBuf,
+    data_dir: PathBuf,
+    stop: Arc<AtomicBool>,
 ) {
     std::thread::spawn(move || {
         let (tx, rx) = std::sync::mpsc::channel::<notify::Result<Event>>();
@@ -45,26 +39,25 @@ pub fn start_folder_watcher(
         sync_watched_folders(&mut watcher, &initial_folders, &mut active_folders);
 
         let mut recent_paths: HashMap<PathBuf, Instant> = HashMap::new();
-        let mut notified_hashes: HashMap<String, Instant> = HashMap::new();
         let mut recorded_keys: HashMap<String, Instant> = HashMap::new();
-        let data_dir = Storage::data_dir();
         let self_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(PathBuf::from));
 
         for recent_file in collect_recent_boot_files(&initial_folders, &data_dir, self_dir.as_deref()) {
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
             if storage.load_settings().watcher_enabled {
-                process_detected_file(&app, &storage, &vault, &rules_dir, &recent_file, &mut notified_hashes, &mut recorded_keys, false);
+                process_detected_file(&*sink, &storage, &vault, &rules_dir, &recent_file, &mut recorded_keys);
             }
         }
 
-        loop {
-            match rx.recv_timeout(Duration::from_secs(3)) {
+        while !stop.load(Ordering::Relaxed) {
+            match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(res) => {
-                    let settings = storage.load_settings();
-                    if !settings.watcher_enabled {
+                    if !storage.load_settings().watcher_enabled {
                         continue;
                     }
                     let Ok(event) = res else { continue };
-                    let is_create = matches!(event.kind, EventKind::Create(_));
                     if !matches!(event.kind, EventKind::Create(_) | EventKind::Modify(_)) {
                         continue;
                     }
@@ -83,7 +76,7 @@ pub fn start_folder_watcher(
                             recent_paths.clear();
                         }
                         if wait_for_file_ready(&path) {
-                            process_detected_file(&app, &storage, &vault, &rules_dir, &path, &mut notified_hashes, &mut recorded_keys, is_create);
+                            process_detected_file(&*sink, &storage, &vault, &rules_dir, &path, &mut recorded_keys);
                         }
                     }
                 }
@@ -97,34 +90,47 @@ pub fn start_folder_watcher(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
 fn process_detected_file(
-    app: &AppHandle,
+    sink: &dyn RuntimeSink,
     storage: &Storage,
     vault: &QuarantineVault,
     rules_dir: &Path,
     path: &Path,
-    notified_hashes: &mut HashMap<String, Instant>,
     recorded_keys: &mut HashMap<String, Instant>,
-    is_create_event: bool,
 ) {
     let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("archivo").to_string();
     let target_str = path.display().to_string();
 
-    let _ = app.emit(
-        "bscl://watcher-activity",
-        WatcherActivityEvent {
-            status: "scanning".to_string(),
-            file_name: file_name.clone(),
-            target_path: target_str.clone(),
-            risk_score: None,
-            summary_human: format!("Analizando archivo nuevo: {file_name}..."),
-        },
-    );
+    sink.emit_activity(WatcherActivityEvent {
+        status: "scanning".to_string(),
+        file_name: file_name.clone(),
+        target_path: target_str.clone(),
+        risk_score: None,
+        summary_human: format!("Analizando archivo nuevo: {file_name}..."),
+    });
 
-    let Ok(report) = scan_isolated(path, rules_dir) else {
-        return;
+    let scan_res = if is_executable_or_script(path) {
+        scan_with_dual_engine(path, rules_dir, false)
+    } else {
+        scan_isolated(path, rules_dir)
     };
+
+    let report = match scan_res {
+        Ok(r) => r,
+        Err(err) => {
+            if err.contains("Access is denied") || err.contains("os error 5") || !path.exists() {
+                sink.emit_activity(WatcherActivityEvent {
+                    status: "critical".to_string(),
+                    file_name: file_name.clone(),
+                    target_path: target_str,
+                    risk_score: Some(85),
+                    summary_human: format!("'{file_name}' fue bloqueado o retirado por Windows Defender en tiempo real."),
+                });
+            }
+            return;
+        }
+    };
+
     if storage.is_excluded(&report.sha256) {
         return;
     }
@@ -139,50 +145,30 @@ fn process_detected_file(
         Verdict::Suspicious => "suspicious",
         Verdict::Critical => "critical",
     };
-    let _ = app.emit(
-        "bscl://watcher-activity",
-        WatcherActivityEvent {
-            status: status_label.to_string(),
-            file_name: report.file_name.clone(),
-            target_path: report.target_path.clone(),
-            risk_score: Some(report.risk_score),
-            summary_human: report.summary_human.clone(),
-        },
-    );
+    sink.emit_activity(WatcherActivityEvent {
+        status: status_label.to_string(),
+        file_name: report.file_name.clone(),
+        target_path: report.target_path.clone(),
+        risk_score: Some(report.risk_score),
+        summary_human: report.summary_human.clone(),
+    });
 
     if report.verdict == Verdict::Clean {
-        if is_create_event
-            && is_high_interest_user_file(path)
-            && allow_with_cooldown(notified_hashes, &format!("clean:{}", report.sha256), NOTIFY_COOLDOWN_SECS)
-        {
-            let body = format!("'{}' fue analizado en tiempo real y es seguro (0% riesgo).", report.file_name);
-            let _ = app.notification().builder().title("BSCL Antivirus — Archivo Analizado: Seguro").body(&body).show();
-        }
-        return;
-    }
-
-    if !allow_with_cooldown(notified_hashes, &report.sha256, NOTIFY_COOLDOWN_SECS) {
         return;
     }
 
     if report.has_confirmed_malware_signal() {
         let q_res = vault.isolate_file(storage, path, &report.summary_human);
-        let body = format!("{} — Acción previa: aislado en Cuarentena Cifrada AES-256 (reversible).", report.summary_human);
-        let _ = app.notification().builder().title("BSCL Antivirus — Amenaza Confirmada Aislada").body(&body).show();
-        let _ = app.emit(
-            "bscl://threat-alert",
-            WatcherThreatEvent {
-                report,
-                quarantined: q_res.is_ok(),
-                quarantine_id: q_res.ok().map(|q| q.id),
-            },
-        );
+        sink.emit_threat(WatcherThreatEvent {
+            report,
+            quarantined: q_res.is_ok(),
+            quarantine_id: q_res.ok().map(|q| q.id),
+        });
     } else {
-        let body = format!("{} — Acción tomada: Ninguna todavía (esperando tu decisión en BSCL).", report.summary_human);
-        let _ = app.notification().builder().title("BSCL Antivirus — Revisión Requerida (Sin Aislar)").body(&body).show();
-        let _ = app.emit(
-            "bscl://threat-alert",
-            WatcherThreatEvent { report, quarantined: false, quarantine_id: None },
-        );
+        sink.emit_threat(WatcherThreatEvent {
+            report,
+            quarantined: false,
+            quarantine_id: None,
+        });
     }
 }

@@ -6,10 +6,10 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use bscl_antivirus_lib::quarantine::QuarantineVault;
-    use bscl_antivirus_lib::rules_updater::{seed_default_rules, sync_rules_from_manifest};
-    use bscl_antivirus_lib::storage::Storage;
     use bscl_core::hash::sha256_bytes;
+    use bscl_runtime::quarantine::QuarantineVault;
+    use bscl_runtime::rules_updater::{seed_default_rules, sync_rules_from_manifest};
+    use bscl_runtime::storage::Storage;
     use std::fs;
     use std::path::Path;
 
@@ -27,17 +27,12 @@ mod tests {
         let expected_hash = sha256_bytes(original);
         fs::write(&sample_path, original).expect("write sample");
 
-        let rec = vault
-            .isolate_file(&storage, &sample_path, "Script de prueba sospechoso")
-            .expect("isolate");
-
+        let rec = vault.isolate_file(&storage, &sample_path, "Script de prueba sospechoso").expect("isolate");
         assert!(!sample_path.exists(), "Original file must be removed after isolation");
         let encrypted_blob = fs::read(&rec.vault_file).expect("read encrypted blob");
         assert_ne!(encrypted_blob, original, "Vault payload must be encrypted AES-256-GCM");
 
-        let restored_path = vault
-            .restore_file(&storage, &rec.id, true)
-            .expect("restore file");
+        let restored_path = vault.restore_file(&storage, &rec.id, true).expect("restore file");
         assert_eq!(restored_path, sample_path.display().to_string());
         let restored_bytes = fs::read(&sample_path).expect("read restored file");
         assert_eq!(sha256_bytes(&restored_bytes), expected_hash);
@@ -49,10 +44,7 @@ mod tests {
     #[test]
     fn rejects_insecure_http_rules_feed() {
         let dir = std::env::temp_dir().join("bscl_rules_test_http");
-        let res = tauri::async_runtime::block_on(sync_rules_from_manifest(
-            "http://insecure.example/rules.json",
-            &dir,
-        ));
+        let res = tauri::async_runtime::block_on(sync_rules_from_manifest("http://insecure.example/rules.json", &dir));
         assert!(res.is_err());
     }
 

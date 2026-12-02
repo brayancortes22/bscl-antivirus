@@ -1,6 +1,7 @@
 use bscl_core::hash::sha256_bytes;
+use bscl_core::protocol::RulesUpdateResult;
 use bscl_core::yara_engine::YaraEngine;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -18,15 +19,7 @@ pub struct RulesManifest {
     pub rules: Vec<RuleArtifact>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct RulesUpdateResult {
-    pub updated: bool,
-    pub version: String,
-    pub rules_count: usize,
-    pub message: String,
-}
-
-/// Copies or syncs bundled `.yar` rules into the writable user rules directory unless remote feed lock exists.
+/// Copies or syncs bundled `.yar` rules into the writable rules directory unless remote feed lock exists.
 pub fn seed_default_rules(bundled_dir: &Path, active_dir: &Path) {
     let _ = fs::create_dir_all(active_dir);
     if !bundled_dir.is_dir() || active_dir.join(".remote_feed.lock").exists() {
@@ -54,10 +47,7 @@ pub fn seed_default_rules(bundled_dir: &Path, active_dir: &Path) {
 }
 
 /// Downloads, SHA-256 verifies, and YARA-compiles updated rules before atomic swap.
-pub async fn sync_rules_from_manifest(
-    feed_url: &str,
-    active_dir: &Path,
-) -> Result<RulesUpdateResult, String> {
+pub async fn sync_rules_from_manifest(feed_url: &str, active_dir: &Path) -> Result<RulesUpdateResult, String> {
     let trimmed = feed_url.trim();
     if trimmed.is_empty() {
         return Ok(RulesUpdateResult {
@@ -103,8 +93,7 @@ pub async fn sync_rules_from_manifest(
             .await
             .map_err(|e| format!("Error leyendo {}: {e}", item.name))?;
 
-        let actual_hash = sha256_bytes(&body);
-        if !actual_hash.eq_ignore_ascii_case(&item.sha256) {
+        if !sha256_bytes(&body).eq_ignore_ascii_case(&item.sha256) {
             let _ = fs::remove_dir_all(&staging);
             return Err(format!("Fallo de integridad SHA-256 en {}", item.name));
         }
@@ -134,18 +123,11 @@ pub async fn sync_rules_from_manifest(
 }
 
 fn is_safe_rule_name(name: &str) -> bool {
-    !name.contains("..")
-        && !name.contains('/')
-        && !name.contains('\\')
-        && (name.ends_with(".yar") || name.ends_with(".yara"))
+    !name.contains("..") && !name.contains('/') && !name.contains('\\') && (name.ends_with(".yar") || name.ends_with(".yara"))
 }
 
 fn count_yar_files(dir: &Path) -> usize {
     fs::read_dir(dir)
-        .map(|it| {
-            it.flatten()
-                .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("yar"))
-                .count()
-        })
+        .map(|it| it.flatten().filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("yar")).count())
         .unwrap_or(0)
 }
