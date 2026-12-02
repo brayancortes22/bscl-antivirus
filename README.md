@@ -29,4 +29,9 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 npx tauri build --target x86_64-pc-windows-gnu
 ```
-*(Requiere el binario sidecar compilado en `src-tauri/binaries/bscl-worker-x86_64-pc-windows-gnu.exe` y la variable `TAURI_SIGNING_PRIVATE_KEY` apuntando a tu llave privada Ed25519 fuera del repositorio).*
+*(Requiere los binarios sidecar compilados en `src-tauri/binaries/bscl-worker-x86_64-pc-windows-gnu.exe` y `bscl-service-x86_64-pc-windows-gnu.exe`, más `TAURI_SIGNING_PRIVATE_KEY` apuntando a tu llave privada Ed25519 fuera del repositorio).*
+
+## Licencia
+Distribuido bajo la licencia **GNU General Public License v3.0 (`GPL-3.0-only`)**. Consulta [LICENSE](./LICENSE) para más detalles.
+
+Copyright (c) 2026 Brayan Stid Cortés Lombana.

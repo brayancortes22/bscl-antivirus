@@ -2,6 +2,7 @@
 name = "bscl-antivirus"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [lib]
 name = "bscl_antivirus_lib"
