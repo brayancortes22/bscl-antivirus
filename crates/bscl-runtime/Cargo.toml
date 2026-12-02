@@ -2,6 +2,7 @@
 name = "bscl-runtime"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 bscl-core = { path = "../bscl-core" }
